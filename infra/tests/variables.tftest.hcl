@@ -35,6 +35,17 @@ variables {
   domain_name = "acrodont.example.org"
   alarm_email = "ops@example.org"
   image_tag   = "0123456789ab"
+  # birdtest's outputs, as prod.tfvars carries them for shared_alb.tf.
+  birdtest_alb = {
+    https_listener_arn    = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/birdtest/0123456789abcdef/aaaaaaaaaaaaaaaa"
+    http_listener_arn     = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/birdtest/0123456789abcdef/bbbbbbbbbbbbbbbb"
+    security_group_id     = "sg-0123456789abcdef0"
+    vpc_id                = "vpc-0123456789abcdef0"
+    vpc_cidr              = "10.20.0.0/16"
+    peering_connection_id = "pcx-0123456789abcdef0"
+    dns_name              = "birdtest-123.us-east-1.elb.amazonaws.com"
+    zone_id               = "Z35SXDOTRQ7X7K"
+  }
 }
 
 run "defaults_plan" {
@@ -81,7 +92,7 @@ run "defaults_plan" {
     error_message = "the database defaults changed"
   }
   assert {
-    condition     = one(aws_lb_target_group.web.health_check).interval * one(aws_lb_target_group.web.health_check).unhealthy_threshold >= 300
+    condition     = one(aws_lb_target_group.web[0].health_check).interval * one(aws_lb_target_group.web[0].health_check).unhealthy_threshold >= 300
     error_message = "the target group's health check must ride out a five-minute database restart before the task is replaced"
   }
   assert {
@@ -286,4 +297,72 @@ run "refuses_unknown_cost_scope" {
     cost_scope = "project"
   }
   expect_failures = [var.cost_scope]
+}
+
+run "moving_to_the_shared_alb_keeps_both" {
+  command = plan
+  variables {
+    shared_alb   = var.birdtest_alb
+    redirect_www = true
+  }
+  assert {
+    condition     = length(aws_lb.main) == 1 && length(aws_lb_target_group.shared) == 1
+    error_message = "while own_alb, both load balancers serve: the move must have no gap"
+  }
+  assert {
+    condition     = aws_lb_target_group.shared[0].vpc_id == "vpc-0123456789abcdef0" && aws_lb_target_group.shared[0].target_type == "ip"
+    error_message = "the shared target group must be in birdtest's VPC, of type ip (its targets are across the peering)"
+  }
+  assert {
+    condition = (
+      aws_lb_listener_rule.shared["site"].priority >= 1000 &&
+      aws_lb_listener_rule.shared["www_https"].priority >= 1000 &&
+      aws_lb_listener_rule.shared["www_http"].priority >= 1000
+    )
+    error_message = "a guest's rules must be at priority 1000 and up, after birdtest's"
+  }
+  assert {
+    condition     = contains([for r in aws_route_table.public.route : r.cidr_block], "10.20.0.0/16")
+    error_message = "the tasks must route back to the shared load balancer over the peering"
+  }
+  assert {
+    condition     = length(local.task_ingress_groups) == 2 && contains(local.task_ingress_groups, "sg-0123456789abcdef0")
+    error_message = "the tasks must admit both load balancers while the site moves"
+  }
+}
+
+run "the_shared_alb_alone" {
+  command = plan
+  variables {
+    shared_alb = var.birdtest_alb
+    own_alb    = false
+  }
+  assert {
+    condition     = length(aws_lb.main) == 0 && length(aws_security_group.alb) == 0 && length(aws_lb_target_group.web) == 0
+    error_message = "own_alb = false must remove this stack's load balancer, its group and its target group"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.api_5xx[0].dimensions.LoadBalancer == "app/birdtest/0123456789abcdef"
+    error_message = "the alarms must watch the shared load balancer, named from its listener's ARN"
+  }
+  assert {
+    condition     = local.task_ingress_groups == ["sg-0123456789abcdef0"]
+    error_message = "the tasks must admit the shared load balancer alone"
+  }
+}
+
+run "refuses_no_load_balancer" {
+  command = plan
+  variables {
+    own_alb = false
+  }
+  expect_failures = [var.own_alb]
+}
+
+run "refuses_shared_alb_on_this_vpc_cidr" {
+  command = plan
+  variables {
+    shared_alb = merge(var.birdtest_alb, { vpc_cidr = "10.40.0.0/16" })
+  }
+  expect_failures = [var.shared_alb]
 }

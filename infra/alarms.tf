@@ -60,7 +60,7 @@ resource "aws_cloudwatch_metric_alarm" "down" {
   alarm_description   = "acrodont has had no healthy target for ten minutes"
   namespace           = "AWS/ApplicationELB"
   metric_name         = "HealthyHostCount"
-  dimensions          = { TargetGroup = aws_lb_target_group.web.arn_suffix, LoadBalancer = aws_lb.main.arn_suffix }
+  dimensions          = { TargetGroup = local.watched_target_group.arn_suffix, LoadBalancer = local.watched_lb_arn_suffix }
   statistic           = "Maximum"
   period              = 60
   evaluation_periods  = 10
@@ -72,14 +72,16 @@ resource "aws_cloudwatch_metric_alarm" "down" {
 }
 
 # The load balancer answering 5xx for fifteen minutes (would have caught the
-# Nginx keepalive 502s, EDGE-1). No errors means no datapoints: healthy.
+# Nginx keepalive 502s, EDGE-1). No errors means no datapoints: healthy. On the
+# shared load balancer (shared_alb.tf) the count is the whole load balancer's,
+# birdtest's answers among it: the metric has no target group dimension.
 resource "aws_cloudwatch_metric_alarm" "api_5xx" {
   count               = local.service_alarms
   alarm_name          = "acrodont-api-5xx"
   alarm_description   = "acrodont's load balancer has answered 5xx for fifteen minutes"
   namespace           = "AWS/ApplicationELB"
   metric_name         = "HTTPCode_ELB_5XX_Count"
-  dimensions          = { LoadBalancer = aws_lb.main.arn_suffix }
+  dimensions          = { LoadBalancer = local.watched_lb_arn_suffix }
   statistic           = "Sum"
   period              = 300
   evaluation_periods  = 3
@@ -100,7 +102,7 @@ resource "aws_cloudwatch_metric_alarm" "app_5xx" {
   alarm_description   = "acrodont's application has answered 5xx for fifteen minutes"
   namespace           = "AWS/ApplicationELB"
   metric_name         = "HTTPCode_Target_5XX_Count"
-  dimensions          = { TargetGroup = aws_lb_target_group.web.arn_suffix, LoadBalancer = aws_lb.main.arn_suffix }
+  dimensions          = { TargetGroup = local.watched_target_group.arn_suffix, LoadBalancer = local.watched_lb_arn_suffix }
   statistic           = "Sum"
   period              = 300
   evaluation_periods  = 3
