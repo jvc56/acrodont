@@ -11,14 +11,20 @@ output "task_subnets" { value = aws_subnet.public[*].id }
 output "task_security_group" { value = aws_security_group.tasks.id }
 output "ops_task_family" { value = aws_ecs_task_definition.ops.family }
 output "log_group" { value = aws_cloudwatch_log_group.app.name }
-output "target_group_arn" { value = aws_lb_target_group.web.arn }
+# The target group the deploy's health wait watches: this stack's while it has
+# a load balancer, then the shared one's (shared_alb.tf).
+output "target_group_arn" { value = local.watched_target_group.arn }
 output "alarm_topic_arn" { value = aws_sns_topic.alarms.arn }
 output "ecr_backend" { value = aws_ecr_repository.backend.repository_url }
 output "ecr_frontend" { value = aws_ecr_repository.frontend.repository_url }
 output "db_identifier" { value = aws_db_instance.main.identifier }
 output "db_endpoint" { value = aws_db_instance.main.address }
 output "backups_bucket" { value = aws_s3_bucket.backups.bucket }
-output "alb_dns_name" { value = aws_lb.main.dns_name }
+# Where the site's DNS records point: this stack's load balancer while it has
+# one, else the shared one (an alias in its zone, shared_alb_zone_id).
+output "alb_dns_name" { value = var.own_alb ? aws_lb.main[0].dns_name : var.shared_alb.dns_name }
+output "shared_alb_dns_name" { value = var.shared_alb == null ? null : var.shared_alb.dns_name }
+output "shared_alb_zone_id" { value = var.shared_alb == null ? null : var.shared_alb.zone_id }
 
 output "acm_validation_records" {
   description = "Create these DNS records out of band to validate the certificate: one for the domain, and with redirect_www one for www."

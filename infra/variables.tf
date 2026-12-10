@@ -63,6 +63,51 @@ variable "alarm_email" {
   }
 }
 
+variable "shared_alb" {
+  description = <<-EOT
+    Serve the site from birdtest's load balancer (shared_alb.tf), from its
+    Terraform outputs: alb_https_listener_arn, alb_http_listener_arn,
+    alb_security_group_id, vpc_id, vpc_cidr, alb_guest_peering_connection_ids
+    (this site's entry), alb_dns_name and alb_zone_id. null: this stack's own
+    load balancer alone. birdtest's alb_guests must name this VPC first, or
+    there is no peering to route over.
+  EOT
+  type = object({
+    https_listener_arn    = string
+    http_listener_arn     = string
+    security_group_id     = string
+    vpc_id                = string
+    vpc_cidr              = string
+    peering_connection_id = string
+    dns_name              = string
+    zone_id               = string
+  })
+  default = null
+
+  validation {
+    condition = var.shared_alb == null || (
+      can(regex(":listener/app/[^/]+/[^/]+/[^/]+$", var.shared_alb.https_listener_arn)) &&
+      can(regex(":listener/app/[^/]+/[^/]+/[^/]+$", var.shared_alb.http_listener_arn)) &&
+      can(regex("^sg-[0-9a-f]+$", var.shared_alb.security_group_id)) &&
+      can(regex("^vpc-[0-9a-f]+$", var.shared_alb.vpc_id)) &&
+      can(regex("^pcx-[0-9a-f]+$", var.shared_alb.peering_connection_id)) &&
+      can(cidrhost(var.shared_alb.vpc_cidr, 0)) && var.shared_alb.vpc_cidr != var.vpc_cidr
+    )
+    error_message = "shared_alb takes birdtest's outputs: two listener ARNs, an sg-, a vpc-, a pcx- and a CIDR other than vpc_cidr."
+  }
+}
+
+variable "own_alb" {
+  description = "Keep this stack's own load balancer. true while moving to shared_alb, so both serve until DNS points at the shared one; false then removes it (and its two public addresses, about $24 a month)."
+  type        = bool
+  default     = true
+
+  validation {
+    condition     = var.own_alb || var.shared_alb != null
+    error_message = "own_alb = false needs shared_alb: nothing else would serve the site."
+  }
+}
+
 variable "vpc_cidr" {
   type    = string
   default = "10.40.0.0/16"
