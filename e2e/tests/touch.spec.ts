@@ -5,10 +5,11 @@ import { createCascade, login, newUser, openPlayerSettings, playerSetting } from
 // portrait and landscape): in the columns layout, the default, each column
 // fires its action wherever it is tapped and by its button along the bottom;
 // in the rows layout each row of buttons under the question does; a drag scrolls without acting, a quick
-// double tap advances once per tap, and the status bar and the menu (with
-// Settings in it) are those of the desktop.
+// double tap advances once per tap, and the menu (with Settings in it) is the
+// desktop's. The status bar is the desktop's in landscape; held upright it is the
+// phone's one line, which opens the quiz status sheet.
 
-/** The status bar shows the card out of the level, as on the desktop. */
+/** The status bar shows the card out of the level, on a phone as on the desktop. */
 async function at(page: Page, n: number) {
 	await expect(page.locator('footer').getByText(`${n} / 18`, { exact: true })).toBeVisible({ timeout: 20_000 });
 }
@@ -39,7 +40,7 @@ for (const orientation of ['portrait', 'landscape'] as const) {
 		await login(page, username);
 		await page.goto(player);
 		await at(page, 1);
-		// The status bar is the desktop's, sync status included; on a phone held upright its names are short,
+		// The status bar, sync status included: on a phone held upright it is one line, its names short,
 		// and an everyday sync status is its dot, its word a tap away, floating above the bar.
 		const footer = page.locator('footer');
 		await expect(footer.getByText(orientation === 'portrait' ? 'Level 1/1' : 'Level 1 of 1', { exact: true })).toBeVisible();
@@ -56,6 +57,23 @@ for (const orientation of ['portrait', 'landscape'] as const) {
 			expect(shown.y + shown.height).toBeLessThanOrEqual(bar.y + bar.height);
 			expect(shown.x + shown.width).toBeLessThanOrEqual(viewport.width);
 			await footer.getByRole('button', { name: 'Hide the sync status' }).tap();
+
+			// A tap on the line opens the quiz status sheet. With the numbers on the bar off, the line
+			// keeps its place with only its way back to the sheet; a tap above the sheet closes it.
+			const line = footer.locator('[data-played-row]');
+			const height = (await footer.boundingBox())!.height;
+			await line.tap();
+			const sheet = page.getByRole('dialog', { name: 'Level 1 of 1' });
+			await expect(sheet.locator('dl[aria-label="Level"] dd').first()).toHaveText('1');
+			await sheet.getByLabel('Numbers on the bar').uncheck();
+			await sheet.getByRole('button', { name: 'Hide the quiz status' }).tap();
+			await expect(sheet).toHaveCount(0);
+			await expect(line).toHaveText('Quiz status');
+			expect((await footer.boundingBox())!.height).toBe(height);
+			await line.tap();
+			await sheet.getByLabel('Numbers on the bar').check();
+			await page.touchscreen.tap(viewport.width / 2, 20);
+			await expect(sheet).toHaveCount(0);
 		}
 
 		// Columns, the default: Previous, Toggle and Show / Next, a third of the quiz area each.

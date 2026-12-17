@@ -1355,24 +1355,7 @@ as the term of the data model and the API.
     segment's number as [Segments](#segments) numbers runs, the card shown out
     of the segment's questions with the share of them graded, and the grades
     within the segment with the share correct. The figures of the two rows
-    sit in the same columns, so they read against each other. **On a phone**
-    (narrower than 640 px) each row is one line, shorter:
-
-    ```
-    Level 2/3     9 / 27   5 ✓ 3 ✗ (62%)
-    Segment 2/6   4 / 5    2 ✓ 1 ✗ (66%)
-    ```
-
-    the name says `2/3` for `2 of 3`; the pass is shown only from pass 2 on,
-    beside the name (`Segment 2/6 · Pass 2`); the share graded is left out, as
-    the progress line above the bar shows it; and the share correct is whole,
-    rounded down from the counts, so it never reads as the threshold while
-    it is still below it (79.6% at 80 is a red `79%`). Where the rows are
-    wider than the bar, as six-digit counts are on a 360px screen, each name
-    takes a line of its own with the figures under it, and where even those
-    are too wide each figure takes a line, instead of running off the screen:
-    the choice is the rows' own width, measured as they change. Without
-    segments the Level row reads the same, wrapping where it must.
+    sit in the same columns, so they read against each other.
     The segment's percentage has no colour: a segment has no threshold, and
     whatever it misses is drilled.
   - **A drill is its segment's next pass, not a level the bar speaks of.**
@@ -1389,11 +1372,40 @@ as the term of the data model and the API.
   - Both rows are worked out on the device, from the question rows and quiz
     rows it already holds (`lib/player/segment.ts`); nothing is stored for
     them.
+  - **On a phone** (narrower than 640 px) the bar is one line, 48 px tall,
+    for the quiz being played: the Level row's figures, or in a segment the
+    Segment row's, then the sync status's dot and ⌃:
+
+    ```
+    Level 2/3 · 37 / 250 · 30 ✓ 7 ✗ 81%
+    Segment 8/50 · 4 / 5 · 3 ✓ 1 ✗ 75%
+    Segment 8/50 · Pass 2 · 2 / 3 · 1 ✓ 0 ✗
+    ```
+
+    The name says `2/3` for `2 of 3`; the pass is shown only from pass 2 on,
+    beside the name, so a drill reads as the segment's second pass; the share
+    graded is left out, as the progress line above the bar shows it (the
+    level's, in a segment too); and the share correct is whole, rounded down
+    from the counts, so it never reads as the threshold while it is still
+    below it (79.6% at 80 is a red `79%`). In typed mode the found count, when
+    shown, takes the score's place. Two rows of figures took two or three
+    lines of a phone's height, and the numbers that matter while playing are
+    the ones of the quiz being played; the rest are a tap away. A tap on the
+    line opens the **quiz status** sheet from the bottom of the screen: the
+    level's name ("Level 2 of 3"), then its Pass, Card ("40 of 250 · 16.00%
+    graded"), Score ("33 ✓ 7 ✗ · 82.50%", the share coloured as on the
+    desktop) and Clears at; in a segment, under it, the segment's ("Segment 8
+    of 50", "· drilling its misses" from pass 2 on) Pass, Card and Score; the
+    found count; the sync status in words; **Numbers on the bar**, which is
+    the hide setting below; and **Level list**, which opens Settings at the
+    level list. ⌄, Escape or a tap above the sheet closes it; while it is
+    open the quiz's keys do nothing.
   The clear threshold, which rarely changes, is not on the bar: it is in
   Settings (where it is changed) and in the score's tooltip. An icon at the bar's left end hides it,
   and the same icon brings it back: hidden, the bar keeps its place with only
   that icon, so the quiz area and its grade border look
-  the same either way. Hiding the bar quiets the sync status too.
+  the same either way. On a phone the sheet's Numbers on the bar does the
+  same, and the hidden line keeps only its ⌃. Hiding the bar quiets the sync status too.
 - **The sync status** sits at the very bottom right: the right end of the
   status bar, shown or hidden. On a phone "Synced", "Syncing…" and "Waiting to
   sync" are the dot alone (green when synced, grey otherwise), as in the
@@ -1809,7 +1821,8 @@ pass, the card out of the level, the score, the run and the found count,
 wrapping to a second line rather than leave anything out (the second line
 starts under the first item, so nothing sits under the hide icon), with the
 sync status at its right end and the same icon to hide it. On a phone it is
-the shorter one line a row the Segment row describes, and the sync status its dot. **☰** in the quiz
+one line for the quiz being played, which opens the quiz status sheet
+([Desktop layout](#desktop-layout)), and the sync status its dot. **☰** in the quiz
 area's top-left corner opens the player's menu as a sheet (Acrodont, Admin,
 Account, Settings). The quiz area is divided into three tap zones, one per
 action, laid out by a device setting, **Tap zones on a phone**:
@@ -1829,7 +1842,7 @@ three buttons. Nothing marks the columns' edges: the labels are enough.
 │                             │
 │ ↶Previous ✓⇄✗Toggle  Show ▸ │
 ├─────────────────────────────┤
-│ ▣ Level 2/3  37 / 250  30 ✓ 7 ✗ (81%) ● │  status bar
+│Level 2/3 · 37 / 250 · 30 ✓ 7 ✗ 81% ⌃ ●│  status bar
 └─────────────────────────────┘
 ```
 

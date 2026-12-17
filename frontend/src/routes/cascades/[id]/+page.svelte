@@ -10,7 +10,7 @@
 	// to be made more widely (lib/settings/layers);
 	// banners, the completion screen, and a trashed cascade's Restore.
 	import { INFO, SCOPE, SECTION } from '$lib/settings-info';
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { goto, pushState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, ApiError } from '$lib/api';
@@ -22,7 +22,6 @@
 	import TileText from '$lib/components/TileText.svelte';
 	import AnswerView from '$lib/components/player/AnswerView.svelte';
 	import DisplaySettings from '$lib/components/player/DisplaySettings.svelte';
-	import { stackWhenTooWide } from '$lib/components/player/stack-when-too-wide';
 	import ApplyWider from '$lib/components/settings/ApplyWider.svelte';
 	import ControlsEditor from '$lib/components/settings/ControlsEditor.svelte';
 	import CreatingCascade from '$lib/components/CreatingCascade.svelte';
@@ -64,6 +63,8 @@
 	import type { LexiconInfo } from '$lib/filters';
 	import PanelBottomCloseIcon from '@lucide/svelte/icons/panel-bottom-close';
 	import PanelBottomOpenIcon from '@lucide/svelte/icons/panel-bottom-open';
+	import ChevronUpIcon from '@lucide/svelte/icons/chevron-up';
+	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import { actionFor, Debounce, inputOwns, isSearchKey, keyStroke, mouseStroke, searchTitle, wheelStroke, type Action } from '$lib/player/bindings';
 	import type { Snapshot } from './$types';
 	import { Player, type PlayerView, type Resume } from '$lib/player/controller';
@@ -143,17 +144,25 @@
 	/** A percentage to two decimal places, rounded. */
 	const pct = (p: number) => `${p.toFixed(2)}%`;
 	/**
-	 * A phone's share correct: whole, rounded down, from the counts, so it agrees with
+	 * The phone bar's share correct: whole, rounded down, from the counts, so it agrees with
 	 * the colour: 79.6% at a threshold of 80 reads 79%, never a red 80%.
 	 */
 	const wholePct = (correct: number, missed: number) => `${Math.floor((correct * 100) / (correct + missed))}%`;
 	/**
-	 * The status bar's phone figures, below Tailwind's sm breakpoint as its classes are: worked
-	 * out here rather than hidden by CSS, so the bar's text is what it shows.
+	 * A phone's status bar (below Tailwind's sm breakpoint): one line, for the quiz being
+	 * played, which opens the quiz status sheet (PLAN.md § Desktop layout).
 	 */
 	let phoneBar = $derived(windowWidth < 640);
-	/** "Level 2 of 3", or on a phone "Level 2/3". */
-	const ofTotal = (n: number, total: number) => (phoneBar ? `${n}/${total}` : `${n} of ${total}`);
+	/** The quiz status sheet a phone's bar opens, and its close button, focused when it opens. */
+	let statusOpen = $state(false);
+	let statusClose = $state<HTMLButtonElement | null>(null);
+	$effect(() => {
+		if (statusOpen) statusClose?.focus();
+	});
+	// A wider window has the two-row bar, and no sheet.
+	$effect(() => {
+		if (!phoneBar) untrack(() => (statusOpen = false));
+	});
 	/** Whether the share correct so far would clear the level: green on track, red not; nothing before a grade. */
 	let onTrack = $derived(
 		correctPct === null || !v?.cascade || !levelQuiz
@@ -432,6 +441,10 @@
 			if (e.key === 'Escape') settingsOpen = false;
 			return;
 		}
+		if (statusOpen) {
+			if (e.key === 'Escape') statusOpen = false;
+			return;
+		}
 		if (searchKey && v) {
 			e.preventDefault();
 			// The Search page, kept mounted, listens on the window too: opened by this press,
@@ -575,7 +588,7 @@
 	// typed straight away, with no click in the box.
 	$effect(() => {
 		const input = typedInput;
-		if (typingCard && input && !settingsOpen && !confirmState.current) input.focus();
+		if (typingCard && input && !settingsOpen && !statusOpen && !confirmState.current) input.focus();
 	});
 
 	// A new card to type starts with the input as normal, not red from the last one, and no last entry.
@@ -652,6 +665,14 @@
 	}
 
 	/** Settings: what is read fresh each time it opens, then the dialog. */
+	/** The quiz status sheet's Level list: Settings, at the level list. */
+	async function openLevelList() {
+		statusOpen = false;
+		await openSettings();
+		await tick();
+		document.querySelector('[data-level-list]')?.scrollIntoView({ block: 'start' });
+	}
+
 	async function openSettings() {
 		const c = v?.cascade;
 		cascadeOptions = c ? { segment_size: clampPrefill(c.segment_size, maxQuiz), progression: c.progression } : null;
@@ -1228,6 +1249,10 @@
 {/snippet}
 
 {#snippet statusBar()}
+	{#if phoneBar}{@render phoneStatusBar()}{:else}{@render wideStatusBar()}{/if}
+{/snippet}
+
+{#snippet wideStatusBar()}
 	<!-- The status bar keeps its place when hidden, with only its Show button (and the sync
 	     status when something needs attention), so hiding it never changes the quiz area
 	     or its grade border. -->
@@ -1235,10 +1260,9 @@
 		<div class="h-0.5" class:bg-muted={!dsp.status_bar_hidden} aria-hidden="true">
 			{#if !dsp.status_bar_hidden}<div class="h-full bg-foreground/50" style={`width: ${progress}%`}></div>{/if}
 		</div>
-		<!-- The Show / Hide button, then the rest, which on a phone wraps to a second line
-		     rather than leave anything out; that line starts under the first item, not under
-		     the button. -->
-		<div class="flex min-h-11 items-start gap-x-5 py-2 pr-6 pl-3 max-sm:gap-x-2 max-sm:pr-3 max-sm:pl-1">
+		<!-- The Show / Hide button, then the rest, which wraps to a second line rather than
+		     leave anything out; that line starts under the first item, not under the button. -->
+		<div class="flex min-h-11 items-start gap-x-5 py-2 pr-6 pl-3">
 			{#if dsp.status_bar_hidden}
 				<button
 					class="mt-0.5 shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -1254,22 +1278,18 @@
 					title="Hide status bar"><PanelBottomCloseIcon class="size-4" /></button
 				>
 			{/if}
-			<div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 leading-7 max-sm:gap-x-3">
+			<div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 leading-7">
 				{#if !dsp.status_bar_hidden && v?.quiz && v.cascade && levelQuiz}
 					{#snippet levelRow(cell: string)}
-						<!-- On a phone a row is one line (PLAN.md § Desktop layout): its name short ("Level 2/3"),
-						     its pass only from pass 2 on, the position without the share graded (the progress
-						     line above the bar shows it), and the share correct whole. -->
 						<div class="flex gap-x-1 {cell}" data-status-row="level">
-							<p class="font-medium">Level {ofTotal(levelQuiz.level, v!.cascade!.depth)}</p>
-							{#if phoneBar && levelQuiz.attempt > 1}<span class="text-muted-foreground">· Pass {levelQuiz.attempt}</span>{/if}
+							<p class="font-medium">Level {levelQuiz.level} of {v!.cascade!.depth}</p>
 						</div>
-						<p class="text-muted-foreground max-sm:hidden {cell ? 'whitespace-nowrap' : ''}">Pass {levelQuiz.attempt}</p>
+						<p class="text-muted-foreground {cell}">Pass {levelQuiz.attempt}</p>
 						<p class={cell ? 'whitespace-nowrap' : ''} title="The card shown, and the share of the level graded in this pass">
 							<!-- The count in its own element, apart from its percentage: it is read on its own. -->
 							<!-- data-played-position marks the position of the quiz being played: this one, or the Segment row's during a drill. -->
 							<span data-played-position={v?.bar?.played === false ? undefined : ''}>{levelPos + 1} / {levelQuiz.question_count}</span>
-							{#if !phoneBar}<span class="text-muted-foreground">({pct(gradedPct)})</span>{/if}
+							<span class="text-muted-foreground">({pct(gradedPct)})</span>
 						</p>
 						<p
 							class={cell ? 'whitespace-nowrap' : ''}
@@ -1278,38 +1298,31 @@
 							<span>{levelQuiz.correct_count} ✓ {levelQuiz.missed_count} ✗</span>
 							{#if correctPct !== null}
 								<span class:text-green-600={onTrack} class:text-red-600={onTrack === false} data-on-track={onTrack}
-									>({phoneBar ? wholePct(levelQuiz.correct_count, levelQuiz.missed_count) : pct(correctPct)})</span
+									>({pct(correctPct)})</span
 								>
 							{/if}
 						</p>
 					{/snippet}
 					{#if segment}
 						<!-- A level studied in segments: the Segment row under the Level row, its figures in
-						     the same columns so the two read against each other. On a phone each row is one
-						     line; where the rows are wider than the bar, as six-digit counts are on a 360px
-						     screen, each name takes a line of its own, then each figure too (stackWhenTooWide).
-						     A drill of the segment's misses is the segment's next pass: the Level row stays on the level. -->
-						<div
-							class="group grid grid-cols-[auto_auto_auto] justify-start gap-x-3 tabular-nums max-sm:data-[stacked=all]:grid-cols-[auto] max-sm:data-[stacked=name]:grid-cols-[auto_auto] sm:grid-cols-[auto_auto_auto_auto] sm:gap-x-5"
-							data-status-rows
-							{@attach stackWhenTooWide}
-						>
-							{@render levelRow('max-sm:group-data-stacked:col-span-full whitespace-nowrap')}
-							<div class="flex gap-x-1 whitespace-nowrap max-sm:group-data-stacked:col-span-full" data-status-row="segment">
-								<p class="font-medium">Segment {ofTotal(segment.segment, segment.total)}</p>
-								{#if phoneBar && segment.pass > 1}<span class="text-muted-foreground">· Pass {segment.pass}</span>{/if}
+						     the same columns so the two read against each other. A drill of the segment's
+						     misses is the segment's next pass: the Level row stays on the level. -->
+						<div class="grid grid-cols-[auto_auto_auto_auto] justify-start gap-x-5 tabular-nums" data-status-rows>
+							{@render levelRow('whitespace-nowrap')}
+							<div class="flex gap-x-1 whitespace-nowrap" data-status-row="segment">
+								<p class="font-medium">Segment {segment.segment} of {segment.total}</p>
 							</div>
-							<p class="whitespace-nowrap text-muted-foreground max-sm:hidden" title="1 is the segment itself; each drill of its misses is the next pass">
+							<p class="whitespace-nowrap text-muted-foreground" title="1 is the segment itself; each drill of its misses is the next pass">
 								Pass {segment.pass}
 							</p>
 							<p class="whitespace-nowrap" title="The card shown, and the share of the segment graded in this pass">
 								<span data-played-position={v?.bar?.played === false ? '' : undefined}>{segment.position} / {segment.length}</span>
-								{#if !phoneBar}<span class="text-muted-foreground">({pct(segmentGradedPct)})</span>{/if}
+								<span class="text-muted-foreground">({pct(segmentGradedPct)})</span>
 							</p>
 							<p class="whitespace-nowrap" title="Correct and missed in this segment, and the share correct: what is missed is drilled before the next segment">
 								<span>{segment.correct} ✓ {segment.missed} ✗</span>
 								{#if segmentCorrectPct !== null}<span class="text-muted-foreground"
-										>({phoneBar ? wholePct(segment.correct, segment.missed) : pct(segmentCorrectPct)})</span
+										>({pct(segmentCorrectPct)})</span
 									>{/if}
 							</p>
 						</div>
@@ -1319,11 +1332,153 @@
 					{#if foundCount}<p>{foundCount}</p>{/if}
 				{/if}
 				<!-- At the bar's foot when the figures take several lines, not halfway up them. -->
-				<!-- On a phone an everyday status is its dot alone, its word a tap away (SyncStatus). -->
-				<div class="ml-auto self-end"><SyncStatus compact above quiet={dsp.status_bar_hidden || dsp.sync_status_hidden} /></div>
+				<div class="ml-auto self-end"><SyncStatus quiet={dsp.status_bar_hidden || dsp.sync_status_hidden} /></div>
 			</div>
 		</div>
 	</footer>
+{/snippet}
+
+{#snippet phoneStatusBar()}
+	<!-- A phone's status bar (PLAN.md § Desktop layout): one line for the quiz being played,
+	     the level's figures or, in a segment, the segment's, with the drill's pass; a tap opens
+	     the quiz status sheet with every figure. Hidden, the figures and the progress line go
+	     and the line keeps its place, so the quiz area never moves. -->
+	<footer class="shrink-0 border-t text-sm" class:border-transparent={dsp.status_bar_hidden} data-phone-bar>
+		<div class="h-0.5" class:bg-muted={!dsp.status_bar_hidden} aria-hidden="true">
+			{#if !dsp.status_bar_hidden}<div class="h-full bg-foreground/50" style={`width: ${progress}%`}></div>{/if}
+		</div>
+		<div class="flex min-h-12 items-center gap-x-2 pr-4 pl-3">
+			<button
+				type="button"
+				class="flex min-h-12 min-w-0 flex-1 items-center gap-x-2 text-left tabular-nums"
+				aria-haspopup="dialog"
+				aria-expanded={statusOpen}
+				onclick={() => (statusOpen = true)}
+				data-played-row
+			>
+				{#if !dsp.status_bar_hidden && v?.quiz && v.cascade && levelQuiz}
+					<span class="flex min-w-0 flex-1 items-center gap-x-1.5 overflow-hidden whitespace-nowrap">
+						{#if segment}
+							<span class="font-medium">Segment {segment.segment}/{segment.total}</span>
+							{#if segment.pass > 1}<span class="text-muted-foreground">· Pass {segment.pass}</span>{/if}
+							<span class="text-muted-foreground" aria-hidden="true">·</span>
+							<span data-played-position>{segment.position} / {segment.length}</span>
+							<span class="text-muted-foreground" aria-hidden="true">·</span>
+							{#if foundCount}<span>{foundCount}</span>
+							{:else}
+								<span>{segment.correct} ✓ {segment.missed} ✗</span>
+								{#if segmentCorrectPct !== null}<span class="text-muted-foreground">{wholePct(segment.correct, segment.missed)}</span>{/if}
+							{/if}
+						{:else}
+							<span class="font-medium">Level {levelQuiz.level}/{v.cascade.depth}</span>
+							{#if levelQuiz.attempt > 1}<span class="text-muted-foreground">· Pass {levelQuiz.attempt}</span>{/if}
+							<span class="text-muted-foreground" aria-hidden="true">·</span>
+							<span data-played-position>{levelPos + 1} / {levelQuiz.question_count}</span>
+							<span class="text-muted-foreground" aria-hidden="true">·</span>
+							{#if foundCount}<span>{foundCount}</span>
+							{:else}
+								<span>{levelQuiz.correct_count} ✓ {levelQuiz.missed_count} ✗</span>
+								{#if correctPct !== null}<span class:text-green-600={onTrack} class:text-red-600={onTrack === false} data-on-track={onTrack}
+										>{wholePct(levelQuiz.correct_count, levelQuiz.missed_count)}</span
+									>{/if}
+							{/if}
+						{/if}
+					</span>
+				{:else}
+					<span class="flex-1"></span>
+				{/if}
+				<span class="shrink-0 p-1 text-muted-foreground"><ChevronUpIcon class="size-4" aria-hidden="true" /><span class="sr-only">Quiz status</span></span>
+			</button>
+			<!-- An everyday status is its dot alone, its word a tap away (SyncStatus); outside the
+			     button, which it is not part of. -->
+			<SyncStatus compact above quiet={dsp.status_bar_hidden || dsp.sync_status_hidden} />
+		</div>
+	</footer>
+{/snippet}
+
+{#snippet statusFigures(rows: [string, string, string?, string?][], label: string)}
+	<!-- A term, its value, and after it a share coloured as the bar colours it. -->
+	<dl class="grid grid-cols-[5.5rem_1fr] gap-y-1 tabular-nums" aria-label={label}>
+		{#each rows as [term, value, share, colour] (term)}
+			<dt class="text-muted-foreground">{term}</dt>
+			<dd>{value}{#if share}<span class="text-muted-foreground">{' · '}</span><span class={colour ?? ''}>{share}</span>{/if}</dd>
+		{/each}
+	</dl>
+{/snippet}
+
+{#snippet statusSheet()}
+	{#if statusOpen && v?.quiz && v.cascade && levelQuiz}
+		{@const lq = levelQuiz}
+		{@const c = v.cascade}
+		<!-- The quiz status sheet: the level's figures in full, then the segment's, the found
+		     count, the sync status, whether the bar shows its figures, and the way to the level list. -->
+		<div class="fixed inset-0 z-40 flex items-end bg-black/40" role="presentation" onclick={() => (statusOpen = false)}>
+			<div
+				class="max-h-[85dvh] w-full space-y-4 overflow-y-auto rounded-t-xl border-t bg-background px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] text-sm shadow-lg"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="quiz-status-title"
+				tabindex="-1"
+				onclick={(e) => e.stopPropagation()}
+				onkeydown={(e) => e.key === 'Escape' && (statusOpen = false)}
+			>
+				<div class="mx-auto h-1 w-10 rounded-full bg-muted" aria-hidden="true"></div>
+				<div class="flex items-center justify-between gap-4">
+					<h2 id="quiz-status-title" class="text-base font-semibold">Level {lq.level} of {c.depth}</h2>
+					<button
+						type="button"
+						class="-mr-2 rounded p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+						aria-label="Hide the quiz status"
+						bind:this={statusClose}
+						onclick={() => (statusOpen = false)}><ChevronDownIcon class="size-5" /></button
+					>
+				</div>
+				{@render statusFigures(
+					[
+						['Pass', String(lq.attempt)],
+						['Card', `${levelPos + 1} of ${lq.question_count} · ${pct(gradedPct)} graded`],
+						[
+							'Score',
+							`${lq.correct_count} ✓ ${lq.missed_count} ✗`,
+							correctPct === null ? undefined : pct(correctPct),
+							onTrack === true ? 'text-green-600' : onTrack === false ? 'text-red-600' : undefined
+						],
+						['Clears at', `${c.clear_threshold}%`]
+					],
+					'Level'
+				)}
+				{#if segment}
+					<section class="space-y-2 border-t pt-3" aria-labelledby="quiz-status-segment">
+						<h3 id="quiz-status-segment" class="font-semibold">
+							Segment {segment.segment} of {segment.total}{segment.pass > 1 ? ' · drilling its misses' : ''}
+						</h3>
+						{@render statusFigures(
+							[
+								['Pass', String(segment.pass)],
+								['Card', `${segment.position} of ${segment.length} · ${pct(segmentGradedPct)} graded`],
+								['Score', `${segment.correct} ✓ ${segment.missed} ✗`, segmentCorrectPct === null ? undefined : pct(segmentCorrectPct)]
+							],
+							'Segment'
+						)}
+					</section>
+				{/if}
+				{#if foundCount}<p class="border-t pt-3">{foundCount}</p>{/if}
+				<div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-3">
+					<SyncStatus />
+					<label class="flex min-h-11 items-center gap-2">
+						<input
+							type="checkbox"
+							class="size-4"
+							checked={!dsp.status_bar_hidden}
+							onchange={(e) => settings.change('status_bar_hidden', !e.currentTarget.checked)}
+						/>
+						Numbers on the bar
+					</label>
+					<Button variant="outline" size="sm" class="ml-auto" onclick={openLevelList}>Level list</Button>
+				</div>
+			</div>
+		</div>
+	{/if}
 {/snippet}
 
 {#snippet phoneBanner()}
@@ -1477,6 +1632,8 @@
 	</div>
 {/snippet}
 
+{@render statusSheet()}
+
 {#if settingsOpen}
 	<div class="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" role="presentation" onclick={() => (settingsOpen = false)}>
 		<!-- Every setting there is, in one place: this cascade's rules, which are
@@ -1522,7 +1679,7 @@
 						</SettingRow>
 						{#if nameError}<p class="text-sm text-destructive" role="alert">{nameError}</p>{/if}
 						{#if nameSaved}<p class="text-sm text-muted-foreground" role="status">✓ Renamed</p>{/if}
-						<div class="overflow-x-auto"><CascadeLadder {rows} onExport={(r) => goto(`/cascades/${id}/export?quiz=${r.quiz.id}`)} onDelete={deleteLevel} /></div>
+						<div class="overflow-x-auto scroll-mt-4" data-level-list><CascadeLadder {rows} onExport={(r) => goto(`/cascades/${id}/export?quiz=${r.quiz.id}`)} onDelete={deleteLevel} /></div>
 						<SettingRow label="Clear threshold (%)" info={INFO.clear_threshold} for="cascade-threshold">
 							<input
 								id="cascade-threshold"
