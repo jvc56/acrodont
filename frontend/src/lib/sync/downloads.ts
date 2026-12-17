@@ -1,6 +1,6 @@
 // The download manager (PLAN.md § On the device → Downloads, the budget,
 // eviction and the quota path; § Frontend → lib/sync). After every pull it
-// fetches, for the cascades in the window or kept offline: missing
+// fetches, for the cascades in the window or kept automatically: missing
 // distributions, missing index lists (deepest level first), the graded rows
 // of every pending quiz, then every cascade's question keys, then answers.
 // It drops what has left the window, holds rows and keys under
@@ -13,11 +13,16 @@ import { questionsHash } from '$lib/cascade/order';
 import type { UserDb } from '$lib/local/db';
 import { getMeta, readMeta, writeMeta } from '$lib/local/meta';
 import type { CardRow, CascadeRow, QuestionRow, QuizRow, WordHooks } from '$lib/local/rows';
-import { preferencesView } from '$lib/local/preferences';
-import type { RwTx } from '$lib/local/view';
+import * as view from '$lib/local/view';
+import type { AnyTx, RwTx } from '$lib/local/view';
 import { ANSWER_STORAGE_SOFT_LIMIT_BYTES, ROW_STORAGE_BUDGET } from './config';
 import { policy, type Policy } from './policy';
 import { withPositions } from './rebase';
+import type { AnswerSettings } from '$lib/settings/layers';
+import { settingsFor } from '$lib/settings/places';
+
+/** A cascade with the answer settings this device uses for it, which decide its cards' extras. */
+type Settled = CascadeRow & Pick<AnswerSettings, 'show_definitions' | 'show_hooks' | 'show_probability'>;
 
 /** Page sizes: the endpoints' own limits. */
 export const INDEX_PAGE = 50_000;
@@ -33,6 +38,10 @@ export const CARDS_PAGE = 10_000;
  * (`whilePlayerActs`), so an action waits for one chunk at most.
  */
 export const WRITE_CHUNK = 250;
+/** A card's weight in a first open's progress, against a row placed or a key fetched: cards are the larger. */
+const CARD_UNITS = 3;
+/** A first open hears the rows of one quiz's transaction in steps this size. */
+const METER_STEP = 2_000;
 /**
  * Bytes a base question row with its position costs, for the budget: the
  * middle of PLAN.md's "roughly 100–200 bytes per question per level", which
@@ -72,11 +81,39 @@ export type WireCard = { idx: number; key: string; answer: unknown; word?: WordH
 
 /**
  * Whether a cascade's cards are fetched with hooks: an Anagram cascade's when
- * the preference asks, and always a Definition cascade's, whose answer shows
- * its word with hooks above the definition.
+ * its setting asks or when it shows probability orders, which come with the
+ * hooks, and always a Definition cascade's, whose answer shows its word with
+ * hooks above the definition.
  */
-export function wantsHooks(quizType: string, prefs: { anagram_show_hooks: boolean }): boolean {
-	return quizType === 'definition' || (quizType === 'anagram' && prefs.anagram_show_hooks);
+export function wantsHooks(c: Pick<CascadeRow, 'quiz_type'> & Pick<AnswerSettings, 'show_hooks'> & Partial<Pick<AnswerSettings, 'show_probability'>>): boolean {
+	return c.quiz_type === 'definition' || (c.quiz_type === 'anagram' && (c.show_hooks !== false || c.show_probability === true));
+}
+
+/** Whether a cascade's cards are fetched with definitions: an Anagram cascade's when its setting asks. */
+export function wantsDefinitions(c: Pick<CascadeRow, 'quiz_type'> & Pick<AnswerSettings, 'show_definitions'>): boolean {
+	return c.quiz_type === 'anagram' && c.show_definitions !== false;
+}
+
+/**
+ * Whether a cascade's cards carry definitions, which an admin can replace
+ * (PLAN.md § Immutability and deletion): a Definition cascade's answers, and
+ * an Anagram cascade's when its setting asks for them.
+ */
+export function holdsDefinitions(c: Pick<CascadeRow, 'quiz_type'> & Pick<AnswerSettings, 'show_definitions'>): boolean {
+	return c.quiz_type === 'definition' || wantsDefinitions(c);
+}
+
+/**
+ * The revision of what an admin can replace in a cascade's cards: its leave
+ * values' for a Leave Value cascade, the lexicon's definitions' for one whose
+ * cards carry definitions, and null for a cascade whose cards hold neither.
+ * Cards fetched at an older revision are fetched again.
+ */
+export function answerRevision(
+	c: Pick<CascadeRow, 'quiz_type' | 'definitions_revision' | 'leave_values_revision'> & Pick<AnswerSettings, 'show_definitions'>
+): number | null {
+	if (c.quiz_type === 'leave_value') return c.leave_values_revision ?? 1;
+	return holdsDefinitions(c) ? (c.definitions_revision ?? 1) : null;
 }
 
 /** The server's cap on cards named with `idx=`. */
@@ -88,16 +125,26 @@ const q = (params: Record<string, string | number | boolean>) =>
 		.map(([k, v]) => `${k}=${v === true ? 1 : v}`)
 		.join('&');
 
-export const httpApi: DownloadApi = {
-	questions: (c, qz, from, limit) => api.get(`/api/cascades/${c}/quizzes/${qz}/questions?${q({ from, limit })}`),
-	grades: (c, qz, from, limit) => api.get(`/api/cascades/${c}/quizzes/${qz}/grades?${q({ from, limit })}`),
-	keys: (c, from, limit) => api.get(`/api/cascades/${c}/cards?${q({ from, limit, keys: true })}`),
-	cards: (c, from, limit, hooks, definitions) =>
-		api.get(`/api/cascades/${c}/cards?${q({ from, limit, hooks, definitions })}`),
-	cardsByIdx: (c, idx, hooks, definitions) =>
-		api.get(`/api/cascades/${c}/cards?${q({ idx: idx.join(','), hooks, definitions })}`),
-	distribution: (name) => api.get(`/api/letter-distributions/${encodeURIComponent(name)}`, { bindUser: false })
+/**
+ * The download endpoints over fetch. `userId` is the account whose database
+ * the manager holds, named on every request whatever account the tab has since
+ * come to run as (see `transportFor` in engine.ts); without it the requests
+ * name the tab's account.
+ */
+export const httpApiFor = (userId?: string): DownloadApi => {
+	const as = { user: userId };
+	return {
+		questions: (c, qz, from, limit) => api.get(`/api/cascades/${c}/quizzes/${qz}/questions?${q({ from, limit })}`, as),
+		grades: (c, qz, from, limit) => api.get(`/api/cascades/${c}/quizzes/${qz}/grades?${q({ from, limit })}`, as),
+		keys: (c, from, limit) => api.get(`/api/cascades/${c}/cards?${q({ from, limit, keys: true })}`, as),
+		cards: (c, from, limit, hooks, definitions) => api.get(`/api/cascades/${c}/cards?${q({ from, limit, hooks, definitions })}`, as),
+		cardsByIdx: (c, idx, hooks, definitions) =>
+			api.get(`/api/cascades/${c}/cards?${q({ idx: idx.join(','), hooks, definitions })}`, as),
+		distribution: (name) => api.get(`/api/letter-distributions/${encodeURIComponent(name)}`, { bindUser: false })
+	};
 };
+
+export const httpApi: DownloadApi = httpApiFor();
 
 export interface DownloadOptions {
 	api?: DownloadApi;
@@ -113,8 +160,6 @@ export interface DownloadOptions {
 	/** ROW_STORAGE_BUDGET and the answer soft limit; tests shrink them. */
 	rowBudget?: number;
 	answerLimit?: number;
-	/** Figures for the Account page's storage line. */
-	onTotals?: (t: { rows: number; keys: number; answer_bytes: number; over_budget_by_user_kept: boolean }) => void;
 }
 
 const isQuota = (e: unknown) => e instanceof DOMException && e.name === 'QuotaExceededError';
@@ -128,6 +173,9 @@ export class DownloadManager {
 	private readonly rowBudget: number;
 	private readonly answerLimit: number;
 	private running: Promise<void> | null = null;
+	/** A first open's progress, per cascade: each step reports the units it finished (ensureCascade). */
+	private readonly meters = new Map<string, (units: number) => void>();
+	/** A write failed for room even after the drop pass and eviction: the sync status says so. */
 	noRoom = false;
 
 	constructor(
@@ -208,14 +256,23 @@ export class DownloadManager {
 		return this.call(fn);
 	}
 
+	/**
+	 * The quota path's two passes: the drop pass as though the row budget were
+	 * exceeded, then the answer eviction as though its limit were. Also run for
+	 * a pull that found no room (the sync engine's `makeRoom`).
+	 */
+	async makeRoom() {
+		await this.dropPass(await policy(this.db, this.now()), { force: true });
+		await this.evict({ force: true });
+	}
+
 	/** A unit of work; a QuotaExceededError runs the drop pass, then eviction, and retries once. */
 	private async unit<T>(fn: () => Promise<T>): Promise<T> {
 		try {
 			return await fn();
 		} catch (e) {
 			if (!isQuota(e)) throw e;
-			await this.dropPass(await policy(this.db, this.now()), { force: true });
-			await this.evict({ force: true });
+			await this.makeRoom();
 			try {
 				return await fn();
 			} catch (e2) {
@@ -238,25 +295,102 @@ export class DownloadManager {
 	}
 
 	private async pass(): Promise<void> {
+		// Said again only if this pass, too, cannot make room.
+		this.noRoom = false;
 		await this.dropPass(await policy(this.db, this.now()));
 		// Judged again after the pass, so a cascade the budget just dropped is not fetched back.
 		const pol = await policy(this.db, this.now());
 		const wanted = [...pol.wanted];
-		for (const id of wanted) await this.distributionFor(id);
-		for (const id of wanted) await this.questionRows(id);
+		// A cascade the quota path dropped during this pass is wanted no longer
+		// (it is marked, as the next pass's policy will read): fetched back by
+		// a later step of the same pass, it would take the room just made.
+		const each = async (step: (id: string) => Promise<void>) => {
+			for (const id of wanted) {
+				if ((await getMeta(this.db, 'budget_dropped')).includes(id)) continue;
+				await step(id);
+			}
+		};
+		await each((id) => this.distributionFor(id));
+		await each((id) => this.questionRows(id));
 		// Keys come before any cascade's answers: they make every level playable.
-		for (const id of wanted) await this.keys(id);
-		for (const id of wanted) await this.cards(id);
+		await each((id) => this.keys(id));
+		await each((id) => this.cards(id));
 		await this.evict();
-		await this.totals(pol);
 	}
 
-	/** Everything one cascade needs, now: a first open, Keep offline, a restore (§ Downloads). */
-	async ensureCascade(cascadeId: string): Promise<void> {
-		await this.distributionFor(cascadeId);
-		await this.questionRows(cascadeId);
-		await this.keys(cascadeId);
-		await this.cards(cascadeId);
+	/** Everything one cascade needs, now: a first open, a restore (§ Downloads). */
+	/**
+	 * A first open's wait (PLAN.md § Downloads): the distribution, and each
+	 * active quiz's index list, graded rows and positions — what the player
+	 * needs to know the level's order. Its keys and cards then come in the
+	 * background, while the player fetches the cards it shows, and the 200
+	 * after each, on demand. `progress` hears the share of the rows placed, 0 to 1.
+	 */
+	async ensureLevel(cascadeId: string, progress?: (fraction: number) => void): Promise<void> {
+		if (progress) {
+			const total = Math.max(1, await this.rowsLeft(cascadeId));
+			let done = 0;
+			this.meters.set(cascadeId, (units) => {
+				done += units;
+				progress(Math.min(1, done / total));
+			});
+			progress(0);
+		}
+		try {
+			await this.distributionFor(cascadeId);
+			await this.questionRows(cascadeId);
+		} finally {
+			this.meters.delete(cascadeId);
+		}
+	}
+
+	/** Whether a download pass is running now: a run() asked for then joins it. */
+	get busy(): boolean {
+		return this.running !== null;
+	}
+
+	/** The question rows a cascade's active quizzes still have to place. */
+	private async rowsLeft(cascadeId: string): Promise<number> {
+		let units = 0;
+		for (const quiz of await this.activeQuizzes(cascadeId)) if (!(await this.complete(quiz))) units += quiz.question_count;
+		return units;
+	}
+
+	/**
+	 * Everything a cascade needs to study it offline, in one go: its rows, then
+	 * its keys and cards. `progress` hears the share done, 0 to 1: the work is
+	 * counted up front in rows to place, keys to fetch and cards to fetch (a
+	 * card weighs CARD_UNITS, being larger), and each step reports what it finished.
+	 */
+	async ensureCascade(cascadeId: string, progress?: (fraction: number) => void): Promise<void> {
+		if (progress) {
+			const total = Math.max(1, await this.workLeft(cascadeId));
+			let done = 0;
+			this.meters.set(cascadeId, (units) => {
+				done += units;
+				progress(Math.min(1, done / total));
+			});
+			progress(0);
+		}
+		try {
+			await this.distributionFor(cascadeId);
+			await this.questionRows(cascadeId);
+			await this.keys(cascadeId);
+			await this.cards(cascadeId);
+		} finally {
+			this.meters.delete(cascadeId);
+		}
+	}
+
+	/** The units of work ensureCascade has left for a cascade: rows to place, keys and cards to fetch. */
+	private async workLeft(cascadeId: string): Promise<number> {
+		const c = await this.cascadeView(cascadeId);
+		if (!c) return 0;
+		let units = await this.rowsLeft(cascadeId);
+		const span = (froms: number[], size: number) => froms.reduce((n, from) => n + Math.min(size, c.question_count - from), 0);
+		units += span(await this.missingRanges('questions', c, KEYS_PAGE), KEYS_PAGE);
+		units += span((await this.cardRanges(c)).froms, CARDS_PAGE) * CARD_UNITS;
+		return units;
 	}
 
 	// -------------------------------------------------------------------------
@@ -378,7 +512,17 @@ export class DownloadManager {
 				});
 			}
 			rows = withPositions(rows, row.shuffle_seed);
-			await Promise.all(rows.map((r) => store.put(r)));
+			// A first open hears the rows go in, a few thousand at a time, as the one transaction runs.
+			const meter = this.meters.get(cascade.id);
+			let put = 0;
+			await Promise.all(
+				rows.map((r) =>
+					store.put(r).then(() => {
+						if (meter && ++put % METER_STEP === 0) meter(METER_STEP);
+					})
+				)
+			);
+			meter?.(put % METER_STEP);
 			const next = { ...row };
 			delete next.pending;
 			await tx.objectStore('quizzes').put(next);
@@ -419,31 +563,57 @@ export class DownloadManager {
 					await addSize(tx as unknown as RwTx, c.id, bytes, 0);
 					await tx.done;
 				});
+				this.meters.get(c.id)?.(part.length);
 			}
 			this.opts.onProgress?.(cascadeId);
 		}
 	}
 
-	private async cards(cascadeId: string) {
-		const c = await this.db.get('cascades', cascadeId);
-		if (!c) return;
-		const prefs = await preferencesView(this.db);
-		const hooks = wantsHooks(c.quiz_type, prefs);
-		const definitions = c.quiz_type === 'anagram' && prefs.anagram_show_definitions;
-		// Cards record which extras they hold; a preference asking for more refetches them.
+	/**
+	 * The cascade as the device sees it, a setting changed a moment ago and not
+	 * yet sent included, with the answer settings this device uses for it,
+	 * from whichever place holds them (lib/settings/layers): they say which
+	 * extras its cards are fetched with.
+	 */
+	private async cascadeView(cascadeId: string): Promise<Settled | undefined> {
+		const tx = this.db.transaction(['cascades', 'overlay_cascades']);
+		const c = await view.cascade(tx as unknown as AnyTx, cascadeId);
+		if (!c) return undefined;
+		const s = await settingsFor(this.db, c);
+		return { ...c, show_definitions: s.show_definitions, show_hooks: s.show_hooks, show_probability: s.show_probability };
+	}
+
+	/** The card pages a cascade lacks, with the extras its settings ask for. */
+	private async cardRanges(c: Settled): Promise<{ froms: number[]; hooks: boolean; definitions: boolean }> {
+		const hooks = wantsHooks(c);
+		const definitions = wantsDefinitions(c);
+		// Cards record which extras they hold; a setting asking for more refetches them.
+		// They record the revision they were fetched at too: once the lexicon's
+		// definitions or the leave values are replaced, the pages that carry them
+		// come again.
+		const revision = answerRevision(c);
 		let froms = await this.missingRanges('cards', c, CARDS_PAGE);
-		if (hooks || definitions) {
+		if (hooks || definitions || revision !== null) {
 			const lacking = new Set(froms);
 			for (let from = 0; from < c.question_count; from += CARDS_PAGE) {
 				const first = await this.db.get('cards', [c.id, from]);
 				// Hooks fetched before inner hooks were sent lack them: those pages come again.
 				if (first && ((hooks && (!first.hooks || !first.inner)) || (definitions && !first.definitions))) lacking.add(from);
+				if (first && revision !== null && (first.rev ?? 1) < revision) lacking.add(from);
 			}
 			froms = [...lacking].sort((a, b) => a - b);
 		}
+		return { froms, hooks, definitions };
+	}
+
+	private async cards(cascadeId: string) {
+		const c = await this.cascadeView(cascadeId);
+		if (!c) return;
+		const { froms, hooks, definitions } = await this.cardRanges(c);
 		for (const from of froms) {
 			const page = await this.page(() => this.api.cards(c.id, from, CARDS_PAGE, hooks, definitions));
 			await this.writeCards(c, page, hooks, definitions, true);
+			this.meters.get(c.id)?.(page.length * CARD_UNITS);
 			this.opts.onProgress?.(cascadeId);
 		}
 	}
@@ -467,11 +637,10 @@ export class DownloadManager {
 	}
 
 	async fetchForPlayer(cascadeId: string, idx: number, ahead: number[] = []): Promise<void> {
-		const c = await this.db.get('cascades', cascadeId);
+		const c = await this.cascadeView(cascadeId);
 		if (!c) return;
-		const prefs = await preferencesView(this.db);
-		const hooks = wantsHooks(c.quiz_type, prefs);
-		const definitions = c.quiz_type === 'anagram' && prefs.anagram_show_definitions;
+		const hooks = wantsHooks(c);
+		const definitions = wantsDefinitions(c);
 		if (this.api.cardsByIdx) {
 			const want = [idx, ...(await this.missingCards(c.id, ahead))].slice(0, MAX_CARDS_BY_IDX);
 			const cards = await this.forPlayer(() => this.api.cardsByIdx!(c.id, want, hooks, definitions));
@@ -490,13 +659,12 @@ export class DownloadManager {
 	 */
 	async fetchAhead(cascadeId: string, idx: number[]): Promise<void> {
 		if (!this.api.cardsByIdx || idx.length === 0) return;
-		const c = await this.db.get('cascades', cascadeId);
+		const c = await this.cascadeView(cascadeId);
 		if (!c) return;
 		const want = (await this.missingCards(c.id, idx)).slice(0, MAX_CARDS_BY_IDX);
 		if (want.length === 0) return;
-		const prefs = await preferencesView(this.db);
-		const hooks = wantsHooks(c.quiz_type, prefs);
-		const definitions = c.quiz_type === 'anagram' && prefs.anagram_show_definitions;
+		const hooks = wantsHooks(c);
+		const definitions = wantsDefinitions(c);
 		const cards = await this.forPlayer(() => this.api.cardsByIdx!(c.id, want, hooks, definitions));
 		await this.writeCards(c, cards, hooks, definitions);
 	}
@@ -510,7 +678,7 @@ export class DownloadManager {
 
 	/** `background`: a download pass, which lets a player action go first between chunks. */
 	private async writeCards(
-		c: CascadeRow,
+		c: Settled,
 		all: WireCard[],
 		hooks: boolean,
 		definitions: boolean,
@@ -533,6 +701,10 @@ export class DownloadManager {
 				const writes: Promise<unknown>[] = [];
 				page.forEach((card, i) => {
 					const row: CardRow = { cascade_id: c.id, idx: card.idx, answer: card.answer, definitions, hooks, inner: hooks };
+					// The revision the cascade's row named when the page was asked for: the
+					// server answers 503 rather than serve an older revision's answers for it.
+					const rev = answerRevision(c);
+					if (rev !== null && rev > 1) row.rev = rev;
 					if (card.word) row.word = card.word;
 					if (before[i]) answerBytes -= JSON.stringify(before[i]!.answer).length;
 					answerBytes += JSON.stringify(card.answer).length;
@@ -607,10 +779,10 @@ export class DownloadManager {
 	/**
 	 * Cascades that left the window, then — over ROW_STORAGE_BUDGET, or on the
 	 * quota path — the least recently opened unkept cascades, then the
-	 * automatically kept ones, never a user-kept one, one with pending
-	 * operations, or one with its player open.
+	 * automatically kept ones, never one with pending operations or with its
+	 * player open.
 	 */
-	async dropPass(pol: Policy, o: { force?: boolean } = {}): Promise<{ overByUserKept: boolean }> {
+	async dropPass(pol: Policy, o: { force?: boolean } = {}): Promise<void> {
 		const guard = await this.protectedIds();
 		for (const id of await this.db.getAllKeys('cascades')) {
 			if (!pol.wanted.has(id) && !guard.has(id) && (await this.holdsData(id))) await this.dropCascade(id, false);
@@ -626,7 +798,7 @@ export class DownloadManager {
 		}
 		const over = () => total > this.rowBudget || (o.force === true && total > 0);
 		const byAge = (list: string[]) => list.sort((a, b) => (opens[a] ?? '').localeCompare(opens[b] ?? ''));
-		const tier1 = byAge(ids.filter((id) => !pol.userKept.has(id) && !pol.autoKept.has(id)));
+		const tier1 = byAge(ids.filter((id) => !pol.autoKept.has(id)));
 		const tier2 = byAge(ids.filter((id) => pol.autoKept.has(id)));
 		let dropped = false;
 		for (const id of [...tier1, ...tier2]) {
@@ -636,19 +808,17 @@ export class DownloadManager {
 			total -= size.get(id)!;
 			dropped = true;
 		}
-		return { overByUserKept: total > this.rowBudget };
 	}
 
-	/** Answers above the soft limit, least recently opened first; never a user-kept cascade's or one with pending operations. */
+	/** Answers above the soft limit, least recently opened first; never a cascade's with pending operations. */
 	async evict(o: { force?: boolean } = {}) {
 		const sizes = await getMeta(this.db, 'sizes');
 		const opens = await getMeta(this.db, 'opens');
-		const keep = new Set(await getMeta(this.db, 'keep_offline'));
 		const guard = new Set<string>();
 		for (const e of await this.db.getAll('outbox')) if (e.cascade_id) guard.add(e.cascade_id);
 		let total = Object.values(sizes).reduce((n, s) => n + s.answer_bytes, 0);
 		const candidates = Object.keys(sizes)
-			.filter((id) => sizes[id].answer_bytes > 0 && !keep.has(id) && !guard.has(id))
+			.filter((id) => sizes[id].answer_bytes > 0 && !guard.has(id))
 			.sort((a, b) => (opens[a] ?? '').localeCompare(opens[b] ?? ''));
 		let evicted = false;
 		for (const id of candidates) {
@@ -662,16 +832,6 @@ export class DownloadManager {
 			await tx.done;
 			evicted = true;
 		}
-	}
-
-	private async totals(pol: Policy) {
-		const sizes = await getMeta(this.db, 'sizes');
-		const rows = (await this.db.count('quiz_questions')) * ROW_BYTES;
-		const keys = Object.values(sizes).reduce((n, s) => n + s.key_bytes, 0);
-		const answer_bytes = Object.values(sizes).reduce((n, s) => n + s.answer_bytes, 0);
-		let userKept = 0;
-		for (const id of pol.userKept) userKept += await this.rowBytes(id);
-		this.opts.onTotals?.({ rows, keys, answer_bytes, over_budget_by_user_kept: userKept > this.rowBudget });
 	}
 
 	// -------------------------------------------------------------------------

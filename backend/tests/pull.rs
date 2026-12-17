@@ -6,7 +6,8 @@ mod common;
 use std::collections::HashSet;
 
 use axum::http::StatusCode;
-use common::sync::{grades, insert_cascade, insert_cleared_chains, play_and_finish, result, rows, Device, Setup};
+use acrodont::cascade::rules::Grade;
+use common::sync::{grades, insert_cascade, insert_cleared_chains, play_and_finish, result, rows, write_grades, Device, Setup};
 use common::TestApp;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -28,7 +29,7 @@ fn page_rows(p: &Value) -> usize {
     let c = &p["changes"];
     let n = |t: &str| c[t].as_array().map_or(0, Vec::len);
     let q: usize = c["quiz_questions"].as_array().map_or(0, |g| g.iter().map(|g| g["question_idx"].as_array().unwrap().len()).sum());
-    n("cascades") + n("quizzes") + n("quiz_attempts") + q + n("tombstones") + usize::from(c.get("preferences").is_some_and(|p| !p.is_null()))
+    n("cascades") + n("quizzes") + n("quiz_attempts") + q + n("tombstones")
 }
 
 fn page_request(d: &Device<'_>, token: &Value, qrf: Value) -> Value {
@@ -120,6 +121,7 @@ async fn the_first_page_fixes_the_ceiling_and_the_list(pool: sqlx::PgPool) {
         pages.push(r.json());
     }
     let groups = rows(&pages, "quiz_questions");
+    assert!(!groups.is_empty(), "the listed cascade's question rows arrive");
     assert!(groups.iter().all(|g| g["quiz_id"] == json!(big.source_id)), "the first page's list holds");
     let quizzes = rows(&pages, "quizzes");
     let ids: HashSet<_> = quizzes.iter().map(|q| q["id"].clone()).collect();
@@ -198,16 +200,7 @@ async fn a_minimum_per_page(pool: sqlx::PgPool) {
         .fetch_one(app.db())
         .await
         .unwrap();
-    sqlx::query(
-        "UPDATE quiz_questions SET grade = 'correct', graded_at = now(), graded_by_device_id = $3, updated_seq = $2
-         WHERE quiz_id = $1 AND question_idx > 0",
-    )
-    .bind(s.source_id)
-    .bind(s2)
-    .bind(a.id)
-    .execute(app.db())
-    .await
-    .unwrap();
+    write_grades(&app, s.source_id, a.id, chrono::Utc::now(), Some(s2), |i| (i > 0).then_some(Grade::Correct)).await;
     sqlx::query("UPDATE quizzes SET correct_count = 60000, updated_seq = $2 WHERE id = $1").bind(s.source_id).bind(s2).execute(app.db()).await.unwrap();
     let (_, pages) = b.sync_all(vec![]).await;
     let mins: Vec<String> = pages
@@ -289,8 +282,8 @@ async fn resync_required_cases(pool: sqlx::PgPool) {
 }
 
 /// "a cursor: null request carrying 200 grades from a device that created its
-/// cascade and never synced applies them and returns every row"; and a new
-/// device's first pull carries the preferences of an account that never changed them.
+/// cascade and never synced applies them and returns every row"; the cascade
+/// row carries its settings, at their defaults, and nothing is the account's.
 #[sqlx::test]
 async fn first_syncs(pool: sqlx::PgPool) {
     let app = app(pool).await;
@@ -312,10 +305,9 @@ async fn first_syncs(pool: sqlx::PgPool) {
     assert_eq!(rows(&pages, "cascades").len(), 1);
     assert_eq!(rows(&pages, "quizzes").len(), 1);
     assert_eq!(rows(&pages, "quiz_questions")[0]["question_idx"].as_array().unwrap().len(), 200);
-    let prefs = &pages[0]["changes"]["preferences"];
-    assert_eq!(prefs["default_clear_threshold"], 80);
-    assert_eq!(prefs["reveal_correct"], true, "a reveal marks a card correct by default");
-    assert!(prefs["bindings"].as_array().is_some_and(|b| !b.is_empty()));
+    let c = &rows(&pages, "cascades")[0];
+    assert_eq!(c["settings"], json!({}), "a new cascade has no settings of its own");
+    assert!(pages.iter().all(|p| p["changes"].get("preferences").is_none()), "no account-level settings");
 }
 
 /// "The grades endpoint returns a quiz's graded rows in pages with its attempt
@@ -327,15 +319,7 @@ async fn the_grades_endpoint(pool: sqlx::PgPool) {
     let user = d.client.user_id.unwrap();
     let s = Setup::new(130_000);
     insert_cascade(&app, user, &s).await;
-    sqlx::query(
-        "UPDATE quiz_questions SET grade = 'missed', graded_at = now(), graded_by_device_id = $2
-         WHERE quiz_id = $1 AND question_idx >= 129600",
-    )
-    .bind(s.source_id)
-    .bind(d.id)
-    .execute(app.db())
-    .await
-    .unwrap();
+    write_grades(&app, s.source_id, d.id, chrono::Utc::now(), None, |i| (i >= 129_600).then_some(Grade::Missed)).await;
     let q = common::sync::quiz_now(&app, s.source_id).await;
     for page in 0..3 {
         let from = page * 50_000;
@@ -423,12 +407,40 @@ async fn pull_contents_and_the_questions_endpoint(pool: sqlx::PgPool) {
     assert_eq!(groups[0]["question_idx"].as_array().unwrap().len(), 1, "graded rows only");
     let (r, _) = play_and_finish(&app, &mut d, l2, "CCC").await;
     assert_eq!(r["outcome"], "cleared");
+    // In the Trash it keeps each question's grade and drops the grades'
+    // times, sequences and devices.
+    let kept: Vec<(Option<String>, bool, bool, bool)> = sqlx::query_as(
+        "SELECT grade::text, graded_at IS NULL, updated_seq IS NULL, graded_by_device_id IS NULL
+         FROM quiz_questions WHERE quiz_id = $1 ORDER BY question_idx",
+    )
+    .bind(l2)
+    .fetch_all(app.db())
+    .await
+    .unwrap();
+    assert_eq!(kept, vec![(Some("correct".to_owned()), true, true, true); 3]);
+    let (packed, devices): (i64, i64) =
+        sqlx::query_as("SELECT sum(octet_length(cards))::int8, sum(cardinality(devices))::int8 FROM quiz_cards WHERE quiz_id = $1")
+            .bind(l2)
+            .fetch_one(app.db())
+            .await
+            .unwrap();
+    assert_eq!((packed, devices), (1, 0), "three grades are one byte");
+    // Its grades are still served, for an export on a device without its
+    // rows, each dated the finish that cleared it.
+    let g = d.client.get(&format!("/api/cascades/{}/quizzes/{l2}/grades?from=0&limit=50000", s.cascade_id)).await;
+    assert_eq!(g.status, StatusCode::OK);
+    assert_eq!(g.json()["grade"], json!(["correct", "correct", "correct"]));
+    let finished: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT last_activity_at FROM quizzes WHERE id = $1").bind(l2).fetch_one(app.db()).await.unwrap();
+    for at in g.json()["graded_at"].as_array().unwrap() {
+        assert_eq!(at.as_str().unwrap().parse::<chrono::DateTime<chrono::Utc>>().unwrap(), finished);
+    }
     let mut fresh = d.sibling(&app);
     fresh.qrf = d.qrf.clone();
     let (_, pages) = fresh.sync_all(vec![]).await;
     let groups = rows(&pages, "quiz_questions");
     assert!(groups.iter().all(|g| g["quiz_id"] != json!(l2)), "no cleared quiz's rows");
     let keys: Vec<&str> = pages[0]["changes"].as_object().unwrap().keys().map(String::as_str).collect();
-    assert_eq!(keys, ["cascades", "quizzes", "quiz_attempts", "quiz_questions", "preferences", "tombstones"]);
+    assert_eq!(keys, ["cascades", "quizzes", "quiz_attempts", "quiz_questions", "tombstones"]);
     assert_eq!(d.client.get(&q(0, 2)).await.body, before.body, "the same bytes for the quiz's life");
 }

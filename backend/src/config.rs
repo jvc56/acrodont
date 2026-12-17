@@ -7,7 +7,12 @@ use std::net::SocketAddr;
 use std::str::FromStr;
 
 /// The hard ceiling on questions per quiz; `MAX_QUIZ_QUESTIONS` may only lower it.
-pub const QUESTION_CEILING: u32 = 130_000;
+pub const QUESTION_CEILING: u32 = 300_000;
+
+/// Cascades one sync request may name in `question_rows_for`: a protocol
+/// bound, not a quota (STORAGE_LIMIT_PLAN.md § S4). A device holding rows for
+/// more splits them across requests.
+pub const MAX_QUESTION_ROWS_FOR: usize = 1_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MailBackend {
@@ -29,11 +34,18 @@ pub struct Config {
     pub mail_from: String,
     pub mail_outbox_dir: Option<String>,
     pub mail_max_per_second: u32,
+    /// Confirmation, notice and reset mails in an hour, to every address together.
+    pub mail_max_per_hour: u32,
+    /// Registrations a day from one client address.
+    pub registrations_per_ip_per_day: u32,
+    /// How many addresses with a registration not yet confirmed count toward
+    /// `MAX_ACCOUNTS`.
+    pub max_unconfirmed_places: u32,
     pub public_url: String,
     pub max_quiz_questions: u32,
-    pub max_cascades_per_user: u32,
-    pub max_accounts: u32,
-    pub max_saved_searches_per_user: u32,
+    /// An account's server storage in bytes (STORAGE_LIMIT_PLAN.md § S2);
+    /// `users.storage_limit_bytes` replaces it for one account.
+    pub max_storage_bytes_per_user: u64,
     pub search_timeout_ms: u64,
     pub search_concurrency: u32,
     pub export_concurrency: u32,
@@ -51,9 +63,17 @@ pub struct Config {
     pub export_rate_per_minute: u32,
     pub admin_upload_rate_per_minute: u32,
     pub catalog_rate_per_minute: u32,
+    /// Opens of `GET /api/sync/events` a minute, per user.
+    pub sync_stream_rate_per_minute: u32,
+    /// Event streams one account may hold open at once on this instance.
+    pub sync_streams_per_user: u32,
     pub login_failures_per_ip_per_minute: u32,
     pub login_failures_per_username_per_minute: u32,
+    /// Logins judged a minute for one username, right password or wrong.
+    pub logins_per_username_per_minute: u32,
     pub auth_rate_per_ip_per_minute: u32,
+    /// Password resets an hour, per caller, per address named and per link.
+    pub reset_rate_per_hour: u32,
     pub catalog_reconcile_seconds: u64,
     pub trusted_proxy_hops: u32,
     /// `POST /api/dev/login` for `./scripts/dev.py`. Refused with secure
@@ -110,9 +130,9 @@ impl Config {
         if export_concurrency == 0 {
             return Err(ConfigError("EXPORT_CONCURRENCY must be at least 1".into()));
         }
-        let max_cascades_per_user: u32 = r.parse("MAX_CASCADES_PER_USER", 20)?;
-        if max_cascades_per_user == 0 {
-            return Err(ConfigError("MAX_CASCADES_PER_USER must be at least 1".into()));
+        let max_storage_bytes_per_user: u64 = r.parse("MAX_STORAGE_BYTES_PER_USER", 10_000_000)?;
+        if max_storage_bytes_per_user == 0 || max_storage_bytes_per_user > i64::MAX as u64 {
+            return Err(ConfigError("MAX_STORAGE_BYTES_PER_USER must be at least 1".into()));
         }
         Ok(Config {
             database_url: r.required("DATABASE_URL")?,
@@ -124,16 +144,17 @@ impl Config {
             mail_from: r.string("MAIL_FROM", "no-reply@acrodont.local"),
             mail_outbox_dir,
             mail_max_per_second: r.parse_rate("MAIL_MAX_PER_SECOND", 1)?,
+            mail_max_per_hour: r.parse_rate("MAIL_MAX_PER_HOUR", 200)?,
+            registrations_per_ip_per_day: r.parse_rate("REGISTRATIONS_PER_IP_PER_DAY", 10)?,
+            max_unconfirmed_places: r.parse("MAX_UNCONFIRMED_PLACES", 50)?,
             public_url: r.string("PUBLIC_URL", "http://localhost:5173"),
             max_quiz_questions,
-            max_cascades_per_user,
-            max_accounts: r.parse("MAX_ACCOUNTS", 50)?,
-            max_saved_searches_per_user: r.parse("MAX_SAVED_SEARCHES_PER_USER", 200)?,
+            max_storage_bytes_per_user,
             search_timeout_ms: r.parse("SEARCH_TIMEOUT_MS", 2000)?,
             search_concurrency,
             export_concurrency,
             trash_retention_days: r.parse("TRASH_RETENTION_DAYS", 30)?,
-            sync_retention_days: r.parse("SYNC_RETENTION_DAYS", 90)?,
+            sync_retention_days: r.parse("SYNC_RETENTION_DAYS", 30)?,
             sync_max_ops: r.parse("SYNC_MAX_OPS", 500)?,
             min_app_version: r.parse("MIN_APP_VERSION", 0)?,
             purge_interval_seconds: r.parse("PURGE_INTERVAL_SECONDS", 3600)?,
@@ -147,11 +168,15 @@ impl Config {
             export_rate_per_minute: r.parse_rate("EXPORT_RATE_PER_MINUTE", 10)?,
             admin_upload_rate_per_minute: r.parse_rate("ADMIN_UPLOAD_RATE_PER_MINUTE", 10)?,
             catalog_rate_per_minute: r.parse_rate("CATALOG_RATE_PER_MINUTE", 300)?,
+            sync_stream_rate_per_minute: r.parse_rate("SYNC_STREAM_RATE_PER_MINUTE", 30)?,
+            sync_streams_per_user: r.parse_rate("SYNC_STREAMS_PER_USER", 16)?,
             login_failures_per_ip_per_minute: r
                 .parse_rate("LOGIN_FAILURES_PER_IP_PER_MINUTE", 10)?,
             login_failures_per_username_per_minute: r
                 .parse_rate("LOGIN_FAILURES_PER_USERNAME_PER_MINUTE", 10)?,
+            logins_per_username_per_minute: r.parse_rate("LOGINS_PER_USERNAME_PER_MINUTE", 20)?,
             auth_rate_per_ip_per_minute: r.parse_rate("AUTH_RATE_PER_IP_PER_MINUTE", 30)?,
+            reset_rate_per_hour: r.parse_rate("RESET_RATE_PER_HOUR", 5)?,
             catalog_reconcile_seconds: r.parse("CATALOG_RECONCILE_SECONDS", 60)?,
             trusted_proxy_hops: r.parse("TRUSTED_PROXY_HOPS", 0)?,
             dev_login,
@@ -237,14 +262,14 @@ mod tests {
     fn defaults_apply() {
         let c = Config::from_map(&base()).unwrap();
         assert_eq!(c.session_ttl_seconds, 2_592_000);
-        assert_eq!(c.max_quiz_questions, 130_000);
-        assert_eq!(c.max_cascades_per_user, 20);
-        assert_eq!(c.max_accounts, 50);
+        assert_eq!(c.max_quiz_questions, 300_000);
+        assert_eq!(c.max_storage_bytes_per_user, 10_000_000);
         assert_eq!(c.export_concurrency, 2);
         assert!(!c.dev_login);
         assert_eq!(c.search_concurrency, 2);
         assert_eq!(c.api_max_body_bytes, 16_777_216);
         assert_eq!(c.mail_backend, MailBackend::Console);
+        assert_eq!((c.registrations_per_ip_per_day, c.max_unconfirmed_places, c.mail_max_per_hour), (10, 50, 200));
         assert_eq!(c.bind_addr.to_string(), "0.0.0.0:8080");
     }
 
@@ -254,10 +279,14 @@ mod tests {
             ("SESSION_TTL_SECONDS", "abc"),
             ("SECURE_COOKIES", "yes"),
             ("MAIL_BACKEND", "smtp"),
-            ("MAX_QUIZ_QUESTIONS", "130001"),
-            ("MAX_CASCADES_PER_USER", "0"),
+            ("MAX_QUIZ_QUESTIONS", "300001"),
+            ("MAX_STORAGE_BYTES_PER_USER", "0"),
+            ("MAX_STORAGE_BYTES_PER_USER", "100 MB"),
             ("EXPORT_CONCURRENCY", "0"),
             ("MAIL_MAX_PER_SECOND", "0"),
+            ("MAIL_MAX_PER_HOUR", "0"),
+            ("REGISTRATIONS_PER_IP_PER_DAY", "0"),
+            ("MAX_UNCONFIRMED_PLACES", "-1"),
             ("DEV_LOGIN", "yes"),
             ("SESSION_SIGNING_KEY", "abcd"),
         ] {

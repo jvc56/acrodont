@@ -1,8 +1,14 @@
 // The `meta` store (PLAN.md § On the device → IndexedDB stores): identity,
 // this device's id and next `device_seq`, the sync cursor, what
-// `/api/auth/me` last reported, last-open times, and the Keep offline,
-// automatic-keep opt-out and budget-dropped ids. All per device and user.
+// `/api/auth/me` last reported, last-open times, the settings changes this
+// device holds (PLAN.md § Settings → Where a setting applies), the presets,
+// the server's clock against this one's, and the budget-dropped ids. All per
+// device and user.
 import type { IDBPTransaction } from 'idb';
+import type { Entries } from '$lib/settings/layers';
+import type { Preset } from '$lib/settings/presets';
+import type { LexiconInfo } from '$lib/filters';
+import type { SavedSearch } from '$lib/search/state.svelte';
 import type { StoreName, UserDb, UserSchema } from './db';
 
 export interface MetaValues {
@@ -11,44 +17,49 @@ export interface MetaValues {
 	device: { device_id: string; next_device_seq: number };
 	/** `upgrade_required`: a 426 was the last answer; cleared by a sync that succeeds. */
 	sync: { cursor: number | null; last_sync_at: string | null; upgrade_required?: boolean };
-	server: { trash_retention_days: number; max_quiz_questions: number; max_cascades_per_user?: number };
+	/**
+	 * What the server last reported: from /api/auth/me, and the account's
+	 * storage from every sync response too (PLAN.md § Storage limit).
+	 */
+	server: { trash_retention_days: number; max_quiz_questions: number; storage_bytes?: number; max_storage_bytes?: number };
 	/** When this device last opened each cascade (ISO time). */
 	opens: Record<string, string>;
-	keep_offline: string[];
-	auto_keep_optout: string[];
 	budget_dropped: string[];
+	/**
+	 * Cascades whose last replay held operations back (PLAN.md § Applying a pull
+	 * on the device, step 4): each with the quiz whose question rows the replay
+	 * was waiting for. The operations are in the outbox and not in the overlay.
+	 */
+	held: Record<string, string>;
+	/**
+	 * Changes for all cascades on all devices (lib/settings/everywhere): the
+	 * account's as the last sync response carried them, and those made here and
+	 * not yet sent. A value of null is the setting's default.
+	 */
+	account_settings: { values: Entries; pending: Entries };
+	/** Changes for all cascades on this device. */
+	device_scope: Entries;
+	/** Changes for one cascade on this device alone, by cascade. */
+	cascade_device_scope: Record<string, Entries>;
+	/**
+	 * The server's clock less this device's, in ms, from the last sync
+	 * response's `server_time`: settings changes are stamped by the server's
+	 * clock (PLAN.md § Settings → Clocks).
+	 */
+	clock: { offset_ms: number };
+	/**
+	 * The account's presets (lib/settings/presets) as the last sync response
+	 * that carried them had them, and their version, sent with every sync.
+	 */
+	presets: { version: string | null; list: Preset[]; edits?: number };
+	/** The preset the builder used last on this device, which it starts at; null for Defaults. */
+	last_preset_id: string | null;
 	/** Bytes of each cascade's question keys and answers, measured as they were written. */
 	sizes: Record<string, { key_bytes: number; answer_bytes: number }>;
-	/** How the player looks and responds on this device (lib/player/display.svelte.ts); never synced. */
-	display: {
-		/** One of lib/player/display's FONTS; Inter by default. */
-		question_font: string;
-		answer_font: string;
-		question_size_px: number;
-		answer_size_px: number;
-		/** Definitions: a Definition quiz's answer, and the line under each anagram. */
-		definition_font: string;
-		definition_size_px: number;
-		definition_spacing: number;
-		/** Extra letter spacing in em; 0 is the browser's normal. */
-		question_spacing: number;
-		answer_spacing: number;
-		/** The question's distance from the top of the quiz area, in px. */
-		question_top_px: number;
-		/** The grade border's width, in px. */
-		border_px: number;
-		/** The repeat guard: the same action twice within this many ms counts once; 0 is off. */
-		repeat_guard_ms: number;
-		/** Whether the grade border shows for a correct answer (off by default) and for a missed one (on). */
-		border_correct: boolean;
-		border_missed: boolean;
-		/** The desktop player's status bar along the bottom is hidden. */
-		status_bar_hidden: boolean;
-		/** Typed mode's "3 of 9 found" count shows in the status bar (off by default: it hints). */
-		show_found_count: boolean;
-		/** Which defaults the stored values were saved under (lib/player/display DISPLAY_VERSION). */
-		version: number;
-	};
+	/** `GET /api/lexicons` as it last answered, so Search lists the lexicons offline. */
+	lexicons: LexiconInfo[];
+	/** The Search page's search, as it was left (PLAN.md § Search page). */
+	search_state: SavedSearch | null;
 }
 export type MetaKey = keyof MetaValues;
 
@@ -56,31 +67,19 @@ export const META_DEFAULTS: { [K in MetaKey]: () => MetaValues[K] } = {
 	identity: () => ({ user_id: '', username: '' }),
 	device: () => ({ device_id: crypto.randomUUID(), next_device_seq: 1 }),
 	sync: () => ({ cursor: null, last_sync_at: null }),
-	server: () => ({ trash_retention_days: 30, max_quiz_questions: 130_000, max_cascades_per_user: 20 }),
+	server: () => ({ trash_retention_days: 30, max_quiz_questions: 300_000 }),
 	opens: () => ({}),
-	keep_offline: () => [],
-	auto_keep_optout: () => [],
 	budget_dropped: () => [],
+	held: () => ({}),
+	account_settings: () => ({ values: {}, pending: {} }),
+	device_scope: () => ({}),
+	cascade_device_scope: () => ({}),
+	clock: () => ({ offset_ms: 0 }),
+	presets: () => ({ version: null, list: [] }),
+	last_preset_id: () => null,
 	sizes: () => ({}),
-	display: () => ({
-		question_font: 'Inter',
-		answer_font: 'Inter',
-		question_size_px: 36,
-		answer_size_px: 36,
-		definition_font: 'Inter',
-		definition_size_px: 20,
-		definition_spacing: 0,
-		question_spacing: 0,
-		answer_spacing: 0,
-		question_top_px: 8,
-		border_px: 10,
-		repeat_guard_ms: 0,
-		border_correct: false,
-		border_missed: true,
-		status_bar_hidden: false,
-		show_found_count: false,
-		version: 2
-	})
+	lexicons: () => [],
+	search_state: () => null
 };
 
 type Tx = IDBPTransaction<UserSchema, StoreName[], 'readwrite' | 'readonly'>;

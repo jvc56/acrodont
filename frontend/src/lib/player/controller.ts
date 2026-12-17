@@ -9,15 +9,18 @@
 // `run_start`. A card whose key never arrived reads "this question needs a
 // connection" and is moved past with nothing emitted; a card whose answer is
 // gone still grades, and a typed card falls back to flashcard mode.
-import { applyLocally, APPLY_STORES, quizState, type LocalResult, type NewOp } from '$lib/local/apply';
+import { applyLocally, APPLY_STORES, optsOf, quizState, type LocalResult, type NewOp } from '$lib/local/apply';
 import type { UserDb } from '$lib/local/db';
-import type { CascadeRow, PreferencesRow, QuestionRow, QuizRow, WordHooks } from '$lib/local/rows';
+import type { AnswerMode, CascadeRow, QuestionRow, QuizRow, WordHooks } from '$lib/local/rows';
 import * as view from '$lib/local/view';
 import type { RwTx } from '$lib/local/view';
-import { nextBoundary, Rejected, runIndicator, type Grade } from '$lib/cascade/rules';
+import { nextBoundary, Rejected, runIndicator, type Grade, type Opts } from '$lib/cascade/rules';
 import { Distribution } from '$lib/tiles';
 import { finishBanner, runBanner } from './banner';
+import { statusRows, type StatusRows } from './segment';
 import { emptyTyped, submitTyped, typedGrade, type Submit, type TypedState } from './typed';
+import { emptyLayers, resolveAll } from '$lib/settings/layers';
+import { cascadeEntries } from '$lib/settings/places';
 
 export interface Card {
 	pos: number;
@@ -30,16 +33,29 @@ export interface Card {
 	word: WordHooks | null;
 	revealed: boolean;
 	grade: Grade;
-	/** Marked missed in advance, before the reveal. */
-	toggled: boolean;
 	saved: Grade | null;
 	/** Typed mode on this card; null in flashcard mode or when falling back. */
 	typed: TypedState | null;
-	/** The last typed entry's note: already entered, one word at a time, out of order. */
+	/** The last typed entry's note: already entered, not an anagram of the question, out of order. */
 	note: string | null;
 }
 
 export type Status = 'loading' | 'downloading' | 'needs_connection' | 'ready' | 'trashed' | 'gone';
+
+/**
+ * The card as the page left it, for the page to show again when it comes back
+ * (Search, then back to the quiz): what is only on the screen, not yet saved.
+ * Plain data, so the page can keep it in a SvelteKit snapshot.
+ */
+export interface Resume {
+	quizId: string;
+	pos: number;
+	idx: number;
+	revealed: boolean;
+	grade: Grade;
+	typed: TypedState | null;
+	banner: string | null;
+}
 
 export interface PlayerView {
 	status: Status;
@@ -57,12 +73,15 @@ export interface PlayerView {
 	distributionMissing: boolean;
 	/** The card to show is being fetched: the player shows that, not the card before. */
 	fetchingCard: boolean;
+	/** A first open's share done, 0 to 1, while the status is `downloading`; null when not known. */
+	downloadProgress: number | null;
+	/** The status bar's Level row and, on a level studied in segments, its Segment row. */
+	bar: StatusRows | null;
 }
 
 export interface PlayerOptions {
-	prefs: () => Promise<PreferencesRow>;
 	/** Runs the full fetch sequence for the cascade (first open). */
-	ensure: (cascadeId: string) => Promise<void>;
+	ensure: (cascadeId: string, progress?: (fraction: number) => void) => Promise<void>;
 	afterWrite?: () => void;
 	/** Fetches the card `idx`, with the cards `ahead` the device lacks, ahead of any download (online only). */
 	fetchCard?: (cascadeId: string, idx: number, ahead: number[]) => Promise<void>;
@@ -70,6 +89,12 @@ export interface PlayerOptions {
 	fetchAhead?: (cascadeId: string, idx: number[]) => Promise<void>;
 	/** Fetches the cascade's tile distribution the device lacks, for typed mode (online only). */
 	fetchDistribution?: (cascadeId: string) => Promise<void>;
+	/**
+	 * The answer mode, reveal grade and typed order this device uses for the
+	 * cascade, from the latest change covering it (lib/settings/layers).
+	 * Without it, the cascade's changes for all devices, else the defaults.
+	 */
+	answer?: () => { answer_mode: AnswerMode; reveal_correct: boolean; require_alphabetical: boolean };
 	seed?: () => string;
 	uuid?: () => string;
 }
@@ -107,13 +132,13 @@ export class Player {
 		storage: false,
 		completion: null,
 		distributionMissing: false,
-		fetchingCard: false
+		fetchingCard: false,
+		downloadProgress: null,
+		bar: null
 	};
 	/** Keys and answers of the cards around the current one, by idx: Next and Previous draw from here. */
 	private cache = new Map<number, { key: string; answer: unknown; word: WordHooks | null }>();
 	private filling = false;
-	/** The user's preferences as last read; typed mode depends on them. */
-	private prefsNow: PreferencesRow | null = null;
 	/** The writes behind the screen, applied one at a time in order. */
 	private queue: Promise<void> = Promise.resolve();
 	/** Set by a failed write: later queued writes are held, not applied. */
@@ -129,11 +154,14 @@ export class Player {
 	private aheadRun: Promise<void> | null = null;
 	private order: number[] = [];
 	private rows = new Map<number, QuestionRow>();
+	/** A card to show as it was left, once it is shown again (resume). */
+	private resuming: Resume | null = null;
 	private dist: Distribution | null = null;
 	private retry: (() => Promise<void>) | null = null;
 	private listeners = new Set<(v: PlayerView) => void>();
 	private readonly seed: () => string;
 	private readonly uuid: () => string;
+	private readonly answer: NonNullable<PlayerOptions['answer']>;
 
 	constructor(
 		private readonly db: UserDb,
@@ -142,6 +170,13 @@ export class Player {
 	) {
 		this.seed = opts.seed ?? randomSeed;
 		this.uuid = opts.uuid ?? (() => crypto.randomUUID());
+		this.answer =
+			opts.answer ??
+			(() => {
+				const c = this.v.cascade;
+				const s = resolveAll({ ...emptyLayers(), cascade: cascadeEntries(c) }, c?.created_at ?? null);
+				return { answer_mode: s.answer_mode, reveal_correct: s.reveal_correct, require_alphabetical: s.require_alphabetical };
+			});
 	}
 
 	subscribe(fn: (v: PlayerView) => void): () => void {
@@ -151,7 +186,12 @@ export class Player {
 	}
 
 	private emit() {
-		this.v = { ...this.v };
+		const quiz = this.v.quiz;
+		// The grades of this pass, by position: the rows in memory are the quiz's own.
+		const bar = quiz
+			? statusRows(this.opts_(), quiz, this.v.quizzes, this.v.card?.pos ?? quiz.cursor, (p) => this.rows.get(this.order[p])?.grade)
+			: null;
+		this.v = { ...this.v, bar };
 		for (const fn of this.listeners) fn(this.v);
 	}
 
@@ -180,8 +220,8 @@ export class Player {
 		await this.loadNow(keep);
 	}
 
-	/** A preference changed what an answer holds (definitions, hooks): the cards in memory go. */
-	prefsChanged() {
+	/** A setting changed what an answer holds (definitions, hooks): the cards in memory go. */
+	settingsChanged() {
 		this.cache.clear();
 	}
 
@@ -195,7 +235,6 @@ export class Player {
 	}
 
 	private async loadNow(keep: boolean): Promise<void> {
-		this.prefsNow = await this.opts.prefs();
 		const tx = this.tx();
 		const cascade = (await view.cascade(tx, this.cascadeId)) ?? null;
 		if (!cascade) {
@@ -239,13 +278,21 @@ export class Player {
 		if (quiz.pending || rows.length !== quiz.question_count || rows.some((r) => r.position === null)) {
 			this.v.status = 'downloading';
 			this.v.quiz = quiz;
+			this.v.downloadProgress = null;
 			this.emit();
 			try {
-				await this.opts.ensure(this.cascadeId);
+				await this.opts.ensure(this.cascadeId, (f) => {
+					// Shown to the whole percent: a change smaller than that is not drawn.
+					if (this.v.status !== 'downloading' || Math.floor(f * 100) === Math.floor((this.v.downloadProgress ?? -1) * 100)) return;
+					this.v.downloadProgress = f;
+					this.emit();
+				});
 			} catch {
 				this.v.status = 'needs_connection';
+				this.v.downloadProgress = null;
 				return this.emit();
 			}
+			this.v.downloadProgress = null;
 			const again = this.tx();
 			const q2 = await view.quiz(again, quiz.id);
 			rows = await view.questionsOf(again, quiz.id);
@@ -300,10 +347,9 @@ export class Player {
 				this.v.fetchingCard = false;
 			}
 		}
-		this.prefsNow = await this.opts.prefs();
 		// Typed mode splits words with the cascade's tiles: a cascade played card by
 		// card may not have them yet, so they are fetched now, as the card is.
-		if (!this.dist && this.v.cascade?.quiz_type === 'anagram' && this.v.cascade.answer_mode === 'typed') {
+		if (!this.dist && this.v.cascade?.quiz_type === 'anagram' && this.answer().answer_mode === 'typed') {
 			await this.ensureDistribution(this.v.cascade);
 			if (!this.dist && this.opts.fetchDistribution) {
 				this.v.fetchingCard = true;
@@ -325,8 +371,7 @@ export class Player {
 	/** Shows the card at `pos` from what is in hand: no IndexedDB, so it costs one redraw. */
 	private present(pos: number, idx: number, key: string | null, answer: unknown | null, word: WordHooks | null) {
 		const saved = this.rows.get(idx)?.grade ?? null;
-		const prefs = this.prefsNow;
-		const typedWanted = this.v.cascade!.quiz_type === 'anagram' && this.v.cascade!.answer_mode === 'typed';
+		const typedWanted = this.v.cascade!.quiz_type === 'anagram' && this.answer().answer_mode === 'typed';
 		this.v.distributionMissing = typedWanted && !this.dist;
 		// A card with no answer, or no distribution to split typed text, falls back to flashcard mode.
 		const typed = typedWanted && answer !== null && this.dist && key && saved === null ? emptyTyped() : null;
@@ -338,21 +383,59 @@ export class Player {
 			word,
 			revealed: saved !== null,
 			grade: saved ?? 'correct',
-			toggled: false,
 			saved,
 			typed,
 			note: null
 		};
 		this.v.message = null;
+		this.applyResume();
 		this.emit();
 		this.readAhead(pos);
 		this.fillCache(pos);
 	}
 
+	/** The card on the screen as it is, unsaved parts included: for the page to keep while it is left. */
+	resumeState(): Resume | null {
+		const c = this.v.card;
+		const q = this.v.quiz;
+		if (!c || !q) return null;
+		return { quizId: q.id, pos: c.pos, idx: c.idx, revealed: c.revealed, grade: c.grade, typed: c.typed, banner: this.v.banner };
+	}
+
+	/**
+	 * Shows the card as it was left (resumeState): revealed, its grade as
+	 * toggled, the words typed so far, the banner. Waits for the card if it is
+	 * not shown yet, and holds while it is shown again as its parts arrive (its
+	 * answer, the tiles typed mode needs), until an action on it or another card.
+	 */
+	resume(r: Resume) {
+		this.resuming = r;
+		if (this.applyResume()) this.emit();
+	}
+
+	private applyResume(): boolean {
+		const r = this.resuming;
+		const c = this.v.card;
+		const q = this.v.quiz;
+		if (!r || !c || !q) return false;
+		if (q.id !== r.quizId || c.pos !== r.pos || c.idx !== r.idx) {
+			this.resuming = null;
+			return false;
+		}
+		this.v.card = {
+			...c,
+			revealed: c.revealed || r.revealed,
+			grade: r.revealed && c.saved === null ? r.grade : c.grade,
+			typed: c.typed && r.typed ? r.typed : c.typed
+		};
+		if (r.banner && !this.v.banner) this.v.banner = r.banner;
+		return true;
+	}
+
 	/** The card at `pos`: from the cache at once, else read (and fetched if need be). */
 	private async showCard(pos: number) {
 		const idx = this.order[pos];
-		const hit = this.prefsNow ? this.cache.get(idx) : undefined;
+		const hit = this.cache.get(idx);
 		if (hit) this.present(pos, idx, hit.key, hit.answer, hit.word);
 		else await this.loadCard(pos);
 	}
@@ -523,7 +606,10 @@ export class Player {
 		}
 	}
 
-	/** "Keep studying": the completion screen closes and stays closed. */
+	/**
+	 * The completion screen's Start over: it closes and stays closed, and the cascade is studied again.
+	 * Until then the new pass under the screen takes no action, the ones queued behind the finish included.
+	 */
 	dismissCompletion() {
 		this.v.completion = null;
 		this.emit();
@@ -544,19 +630,29 @@ export class Player {
 		}
 		const r = this.retry;
 		this.retry = null;
-		if (r) await r();
+		if (!r) return;
+		this.v.storage = false;
+		this.v.message = null;
+		await r();
 	}
 
 	// -------------------------------------------------------------------------
 	// The three actions
 	// -------------------------------------------------------------------------
 
+	/** The cascade's quiz options, which every level reads (PLAN.md § Quiz options). */
+	private opts_(): Opts {
+		return this.v.cascade ? optsOf(this.v.cascade) : { segment_size: 0, progression: 'ladder' };
+	}
+
 	private runEnd(q: QuizRow): number {
-		return nextBoundary(quizState(q)) ?? q.question_count;
+		return nextBoundary(this.opts_(), quizState(q)) ?? q.question_count;
 	}
 
 	/** Show / Next. Resolves once its writes are saved; the screen changes before that. */
 	async showNext(): Promise<void> {
+		this.resuming = null;
+		if (this.v.completion) return;
 		const card = this.v.card;
 		if (card && !card.revealed && card.key !== null && this.v.quiz && this.canActNow()) {
 			this.v.banner = null;
@@ -566,25 +662,25 @@ export class Player {
 		await this.flush();
 	}
 
-	/** The grade a shown answer starts with: the preference's (correct unless set otherwise). */
-	private revealGrade(card: Card): Grade {
-		const base: Grade = this.prefsNow?.reveal_correct === false ? 'missed' : 'correct';
-		return card.toggled ? (base === 'correct' ? 'missed' : 'correct') : base;
-	}
-
-	private reveal(card: Card) {
-		this.v.card = {
-			...card,
-			revealed: true,
-			grade: card.typed && card.answer ? typedGrade(card.typed, this.words(card)) : this.revealGrade(card)
-		};
+	/**
+	 * Shows the answer with `grade`, or else the grade it starts with: a typed
+	 * card's from what was typed, any other the setting's (correct unless set otherwise).
+	 */
+	private reveal(card: Card, grade?: Grade) {
+		const start = (): Grade =>
+			card.typed && card.answer
+				? typedGrade(card.typed, this.words(card))
+				: this.answer().reveal_correct === false
+					? 'missed'
+					: 'correct';
+		this.v.card = { ...card, revealed: true, grade: grade ?? start() };
 		this.emit();
 	}
 
 	private async showNextNow(): Promise<void> {
 		const card = this.v.card;
 		const q = this.v.quiz;
-		if (!card || !q || this.v.status !== 'ready' || this.v.storage) return;
+		if (!card || !q || this.v.status !== 'ready' || this.v.storage || this.v.completion) return;
 		this.v.banner = null;
 		if (card.key === null) {
 			// Moved past with nothing emitted; the end of a run waits for its keys.
@@ -593,9 +689,7 @@ export class Player {
 			return;
 		}
 		if (!card.revealed) return this.reveal(card);
-		const act = async () => this.saveAndAdvance(card, q);
-		this.retry = act;
-		await act();
+		await this.saveAndAdvance(card, q);
 	}
 
 	private needsConnection(q: QuizRow) {
@@ -603,7 +697,7 @@ export class Player {
 		const end = this.runEnd(q);
 		let missing = 0;
 		for (let p = start; p < end; p++) if (!this.rows.get(this.order[p])?.grade) missing++;
-		this.v.message = `Some questions in this run still need a connection (${Math.max(missing, 1)}).`;
+		this.v.message = `Some questions in this segment still need a connection (${Math.max(missing, 1)}).`;
 		this.emit();
 	}
 
@@ -652,7 +746,7 @@ export class Player {
 			count: q.question_count,
 			misses: current.missed_count,
 			threshold: this.v.cascade!.clear_threshold,
-			progression: q.progression,
+			progression: q.segment_chain ? 'drill' : this.v.cascade!.progression,
 			segmentChain: q.segment_chain
 		};
 		if (end === q.question_count) {
@@ -664,18 +758,18 @@ export class Player {
 				shuffle_seed: this.seed(),
 				new_quiz_id: this.uuid()
 			});
-			if (!r) return;
+			if (!r) return this.holdFinish(card, q);
 			await this.reload();
 			let back: { level: number; run: number; runs: number } | undefined;
 			if (q.segment_chain && this.v.quiz) {
-				const ri = runIndicator(quizState(this.v.quiz));
+				const ri = runIndicator(this.opts_(), quizState(this.v.quiz));
 				if (ri) back = { level: this.v.quiz.level, run: ri.run, runs: ri.total };
 			}
 			this.v.banner = finishBanner({ ...facts, outcome: r.outcome!, completion: r.completion, back });
 			if (r.completion) this.v.completion = r.completion;
 			return this.emit();
 		}
-		const ri = runIndicator(quizState(q))!;
+		const ri = runIndicator(this.opts_(), quizState(q))!;
 		let runMisses = 0;
 		for (let p = q.run_start; p < end; p++) if (this.rows.get(this.order[p])?.grade === 'missed') runMisses++;
 		const r = await this.write({
@@ -687,17 +781,27 @@ export class Player {
 			shuffle_seed: this.seed(),
 			new_quiz_id: this.uuid()
 		});
-		if (!r) return;
+		if (!r) return this.holdFinish(card, q);
 		await this.reload();
 		this.v.banner = runBanner({ outcome: r.outcome!, run: ri.run, runs: ri.total, misses: runMisses, level: q.level });
 		this.emit();
 	}
 
+	/**
+	 * A finish the device had no room for: the card's grade is saved, so Try
+	 * again (retryStorage) makes the finish alone.
+	 */
+	private holdFinish(card: Card, q: QuizRow) {
+		if (this.v.storage) this.retry = () => this.saveAndAdvance({ ...card, saved: card.grade }, q);
+	}
+
 	toggle(): Promise<void> {
+		this.resuming = null;
 		const flip = () => {
 			const card = this.v.card;
-			// Before the answer is shown there is no grade to toggle: nothing happens.
-			if (!card || card.key === null || this.v.status !== 'ready' || !card.revealed) return;
+			if (!card || card.key === null || this.v.status !== 'ready' || this.v.completion) return;
+			// Before the answer is shown, Toggle shows it marked missed, a typed card's too.
+			if (!card.revealed) return this.reveal(card, 'missed');
 			this.v.card = { ...card, grade: card.grade === 'correct' ? 'missed' : 'correct' };
 			this.emit();
 		};
@@ -713,6 +817,7 @@ export class Player {
 
 	/** Previous. Resolves once its write is saved; the screen changes before that. */
 	async previous(): Promise<void> {
+		this.resuming = null;
 		await this.action(() => this.previousNow());
 		await this.flush();
 	}
@@ -720,11 +825,11 @@ export class Player {
 	private async previousNow(): Promise<void> {
 		const card = this.v.card;
 		const q = this.v.quiz;
-		if (!card || !q || this.v.status !== 'ready' || this.v.storage) return;
+		if (!card || !q || this.v.status !== 'ready' || this.v.storage || this.v.completion) return;
 		const target = card.pos - 1;
 		if (target < q.run_start) {
 			// A blocked Previous always has a visible cause.
-			if (card.pos > 0 && !runIndicator(quizState(q))) this.v.message = 'You have already finished this part of the pass.';
+			if (card.pos > 0 && !runIndicator(this.opts_(), quizState(q))) this.v.message = 'You have already finished this part of the pass.';
 			return this.emit();
 		}
 		// Going back discards this card's unsaved reveal and toggle.
@@ -745,16 +850,17 @@ export class Player {
 
 	/** Enter in the typed input; returns what happened for the input to show. */
 	async enter(text: string): Promise<Submit | null> {
+		this.resuming = null;
 		const card = this.v.card;
-		if (!card?.typed || card.revealed || !this.dist || !card.key) return null;
+		if (!card?.typed || card.revealed || !this.dist || !card.key || this.v.completion) return null;
 		const words = this.words(card);
 		const { state, result } = submitTyped(
 			card.typed,
 			text,
 			words,
-			this.dist.parseMagpie(card.key, true).length,
+			this.dist.parseMagpie(card.key, true),
 			this.dist,
-			this.v.quiz!.require_alphabetical
+			this.answer().require_alphabetical
 		);
 		if (result.kind === 'empty') {
 			await this.showNext();
@@ -762,7 +868,7 @@ export class Player {
 		}
 		const notes: Record<string, string> = {
 			already: 'Already entered',
-			one_word: 'Type one word at a time',
+			not_anagram: 'Not an anagram of the question',
 			out_of_order: 'Out of order'
 		};
 		this.v.card = { ...card, typed: state, note: notes[result.kind] ?? null };
@@ -778,7 +884,7 @@ export class Player {
 
 	/**
 	 * A download landed: the current card takes the key or answer it lacked, or
-	 * the answer refetched with the definitions or hooks a preference now asks
+	 * the answer refetched with the definitions or hooks a setting now asks
 	 * for, keeping its state.
 	 */
 	async refreshCard() {

@@ -1,8 +1,8 @@
-import { test, expect, chromium, devices, type Page } from '@playwright/test';
+import { test, expect, chromium, type Locator, type Page } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { apiCascade, confirm, createCascade, idb, login, newUser, openPlayerSettings, playLevel, playerPref, press } from './support';
+import { apiCascade, confirm, createCascade, idb, login, newUser, openPlayerSettings, playLevel, playerSetting, press } from './support';
 
 // PLAN.md § End-to-end tests: the shorter journeys.
 
@@ -21,7 +21,7 @@ test('leave decimals at 3 render a leave answer to three places, with no plus si
 	});
 	await page.goto(player);
 	await expect(page.getByText(/^1 \/ \d+$/)).toBeVisible({ timeout: 30_000 });
-	await playerPref(page, 'Round leave values to (decimal places)', '3');
+	await playerSetting(page, 'Round leave values to (decimal places)', '3');
 	await press(page, 'Space');
 	// A positive value has no '+'.
 	await expect(page.getByText(/^\d+\.\d{3}$/)).toBeVisible();
@@ -32,8 +32,8 @@ test('hooks read Zyzzyva-style in lower case, and a Catalan multi-character hook
 	const port = await apiCascade(page, { name: 'Port', filters: { op: 'and', children: [{ type: 'anagram_match', negated: false, pattern: 'O P R T' }] } });
 	await page.goto(port);
 	await expect(page.getByText('1 / 1')).toBeVisible({ timeout: 30_000 });
-	await playerPref(page, 'Show hooks with anagrams', true);
-	await playerPref(page, 'Show definitions with anagrams', true);
+	await playerSetting(page, 'Show hooks', true);
+	await playerSetting(page, 'Show definitions', true);
 	await press(page, 'Space');
 	await expect(page.getByText('a harbour')).toBeVisible({ timeout: 30_000 });
 	const li = page.getByRole('listitem').filter({ hasText: /PORT/ });
@@ -47,52 +47,181 @@ test('hooks read Zyzzyva-style in lower case, and a Catalan multi-character hook
 	await page.goto(catalan);
 	await expect(page.getByText('1 / 1')).toBeVisible({ timeout: 30_000 });
 	await press(page, 'Space');
-	const a = page.getByRole('listitem').filter({ hasText: /NY/ });
-	await expect(a).toBeVisible({ timeout: 30_000 });
-	await expect(page.getByRole('listitem').filter({ hasText: /ny/ })).toHaveCount(0);
+	// In the hook cell itself: the fixture's definition of A also says "NY".
+	const hook = page
+		.getByRole('listitem')
+		.filter({ has: page.locator('[data-answer]').filter({ hasText: /^\W*A\W*$/ }) })
+		.locator('[data-hooks="back"]');
+	await expect(hook).toContainText('NY', { timeout: 30_000 });
+	await expect(hook).not.toContainText('ny');
 });
 
-// The words sit right under the question whatever their hooks, so where a word
-// lands never hints at its hooks: AT has seven front hooks and one back hook,
-// which on a narrow phone used to push it off-centre (PLAN.md § Answers).
-for (const [name, ctxOpts] of [
-	['phone', { ...devices['Pixel 5'], viewport: { width: 320, height: 640 } }],
-	['desktop', { viewport: { width: 1280, height: 800 } }]
-] as const) {
-	test(`the question and its words stay centred whatever the hooks, ${name}`, async ({ browser, baseURL }) => {
-		const setup = await browser.newContext({ baseURL });
-		const sp = await setup.newPage();
-		const { username } = await newUser(sp, `centre${name[0]}`);
-		const player = await apiCascade(sp, { name: 'At', filters: { op: 'and', children: [{ type: 'anagram_match', negated: false, pattern: 'A T' }] } });
-		await setup.close();
-		const ctx = await browser.newContext({ ...ctxOpts, baseURL });
-		const page = await ctx.newPage();
-		await login(page, username);
-		await page.goto(player);
-		const question = page.locator('[data-question]');
-		await expect(question).toHaveText('AT', { timeout: 30_000 });
-		const mid = async (sel: string) => {
-			const b = (await page.locator(sel).first().boundingBox())!;
-			return b.x + b.width / 2;
-		};
-		const area = await mid('[data-fit-area]');
-		expect(Math.abs((await mid('[data-question]')) - area)).toBeLessThanOrEqual(1);
-		if (name === 'phone') await page.locator('[data-fit-area]').tap({ position: { x: 10, y: 10 } });
-		else await press(page, 'Space');
-		const li = page.getByRole('listitem').filter({ hasText: /AT/ }).first();
-		await expect(li).toContainText('enopqrv', { timeout: 30_000 });
-		expect(Math.abs((await mid('[data-question]')) - area)).toBeLessThanOrEqual(1);
-		// The word itself, its inner-hook dots included, under the question's centre.
-		expect(Math.abs((await mid('[data-answer]')) - area)).toBeLessThanOrEqual(1);
-		// Nothing is pushed past the quiz area's edge.
-		const overflow = await page.locator('[data-fit-area]').evaluate((e) => e.scrollWidth - e.clientWidth);
-		expect(overflow).toBeLessThanOrEqual(0);
-		await ctx.close();
-	});
-}
+test('a word row is probability, front hooks, word, back hooks, definition; the cascade chooses what shows', async ({ page }) => {
+	await newUser(page, 'columns');
+	const port = await apiCascade(page, { name: 'Port', filters: { op: 'and', children: [{ type: 'anagram_match', negated: false, pattern: 'O P R T' }] } });
+	await page.goto(port);
+	await expect(page.getByText('1 / 1')).toBeVisible({ timeout: 30_000 });
+	await press(page, 'Space');
+	const word = page.locator('[data-answer]').filter({ hasText: /^\W*PORT\W*$/ });
+	const definition = page.locator('[data-definition]').filter({ hasText: 'a harbour' });
+	const probability = page.getByRole('listitem').filter({ hasText: /PORT/ }).locator('[data-probability]');
+	const backHooks = page.getByRole('listitem').filter({ hasText: /PORT/ }).locator('[data-hooks="back"]');
+	const frontHooks = page.getByRole('listitem').filter({ hasText: /PORT/ }).locator('[data-hooks="front"]');
+	await expect(definition).toBeVisible({ timeout: 30_000 });
+	const box = async (l: typeof word) => (await l.boundingBox())!;
+	// By default the definition is a column of its own, after the back hooks on the word's line.
+	let [w, d, b] = [await box(word), await box(definition), await box(backHooks)];
+	expect(d.x).toBeGreaterThanOrEqual(b.x + b.width);
+	// The back hooks' column is as wide as the hooks, so the definition starts soon after them, centred on the word's line.
+	expect(d.x - (b.x + b.width)).toBeLessThan(40);
+	expect(b.width).toBeLessThan(w.width);
+	// The hooks read as the word's: nearer its letters (past the room its inner-hook dot keeps) than the definition.
+	const letters = word.locator(':scope > span').nth(1);
+	expect(b.x - ((await box(letters)).x + (await box(letters)).width)).toBeLessThan(d.x - (b.x + b.width));
+	expect(Math.abs(d.y + d.height / 2 - (w.y + w.height / 2))).toBeLessThan(3);
+	// The word stays in the middle of the quiz area, whatever sits either side of it.
+	// (Measured afresh each time: opening Settings shows the menu, which narrows the area.)
+	const offCentre = async () => {
+		const [word_, area] = [await box(word), (await page.locator('[data-fit-area]').first().boundingBox())!];
+		return Math.abs(word_.x + word_.width / 2 - (area.x + area.width / 2));
+	};
+	expect(await offCentre()).toBeLessThan(3);
+	// No probability order until the cascade asks for it; then it sits before the front hooks.
+	await expect(probability).toHaveText('');
+	await playerSetting(page, 'Show each word’s probability order', true);
+	await expect(probability).toHaveText(/^\s*\d+\s*$/);
+	const [p, f] = [await box(probability), await box(frontHooks)];
+	expect(p.x + p.width).toBeLessThanOrEqual(f.x);
+	// The front hooks too are nearer the word's letters than the probability order.
+	const first = await box(word.locator(':scope > span').nth(1));
+	expect(first.x - (f.x + f.width)).toBeLessThan(f.x - (p.x + p.width));
+	expect(await offCentre()).toBeLessThan(3);
+	// Turned off, the definition is centred under the word.
+	await playerSetting(page, 'Definitions in their own column', false);
+	[w, d] = [await box(word), await box(definition)];
+	expect(d.y).toBeGreaterThanOrEqual(w.y + w.height - 1);
+	expect(Math.abs(d.x + d.width / 2 - (w.x + w.width / 2))).toBeLessThan(3);
+	// The definition width limits a definition under its word too.
+	await openPlayerSettings(page);
+	const widthBox = page.getByRole('dialog', { name: 'Settings' }).getByLabel('Definition width', { exact: true });
+	await widthBox.fill('60');
+	await widthBox.press('Tab');
+	await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
+	expect((await box(definition)).width).toBeLessThanOrEqual(61);
+	await openPlayerSettings(page);
+	await widthBox.fill('0');
+	await widthBox.press('Tab');
+	await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
+	// At 0 it has no limit under its word: it may use the page's whole width.
+	await expect.poll(() => definition.evaluate((e) => getComputedStyle(e).maxWidth)).toBe('none');
+	await playerSetting(page, 'Definitions in their own column', true);
+	// Both are the cascade's settings: another cascade has its own, at their defaults.
+	// Its definition has a line for each part of speech, centred as a whole on the word's line.
+	const exit = await apiCascade(page, { name: 'Exit', filters: { op: 'and', children: [{ type: 'anagram_match', negated: false, pattern: 'E I T X' }] } });
+	await page.goto(exit);
+	await expect(page.getByText('1 / 1')).toBeVisible({ timeout: 30_000 });
+	await press(page, 'Space');
+	const parts = page.getByRole('listitem').filter({ hasText: /EXIT/ }).locator('[data-definition]');
+	await expect(parts.locator('[data-line]')).toHaveText(['a way out [n -\u2060S]', 'to go out [v -\u2060ED, -\u2060ING, -\u2060S]'], { timeout: 30_000 });
+	await expect(page.getByRole('listitem').filter({ hasText: /EXIT/ }).locator('[data-probability]')).toHaveText('');
+	const [x, lines] = [await box(page.locator('[data-answer]').filter({ hasText: /EXIT/ })), await box(parts)];
+	expect(Math.abs(lines.y + lines.height / 2 - (x.y + x.height / 2))).toBeLessThan(3);
+	// In a window too narrow for the second line it wraps, and the word is still centred on the taller definition.
+	const wide = page.viewportSize()!;
+	await page.setViewportSize({ width: 660, height: wide.height });
+	// (The narrower window lays the player out afresh: for a moment the definition is not there to measure.)
+	// Measured together and retried: the layout can be replaced between two readings.
+	await expect(async () => {
+		const [x2, wrapped] = await Promise.all([page.locator('[data-answer]').filter({ hasText: /EXIT/ }), parts].map((l) => l.boundingBox({ timeout: 1_000 })));
+		if (!x2 || !wrapped) throw new Error('the word or its definition has no box yet');
+		expect(wrapped.height).toBeGreaterThan(lines.height + 10);
+		expect(Math.abs(wrapped.y + wrapped.height / 2 - (x2.y + x2.height / 2))).toBeLessThan(3);
+	}).toPass({ timeout: 10_000 });
+	await page.setViewportSize(wide);
+	// Each hook column is as wide as its own widest hooks, the same for every row, and the two differ:
+	// AT has front hooks enopqrv and back hook e, TA front hook e and back hooks noprx.
+	const at = await apiCascade(page, { name: 'At', filters: { op: 'and', children: [{ type: 'anagram_match', negated: false, pattern: 'A T' }] } });
+	await page.goto(at);
+	await expect(page.getByText('1 / 1')).toBeVisible({ timeout: 30_000 });
+	await press(page, 'Space');
+	const cell = (w: RegExp, side: string) => box(page.getByRole('listitem').filter({ has: page.locator('[data-answer]').filter({ hasText: w }) }).locator(`[data-hooks="${side}"]`));
+	await expect(page.locator('[data-answer]')).toHaveCount(2, { timeout: 30_000 });
+	const [atFront, taFront, atBack, taBack] = [await cell(/^\W*AT\W*$/, 'front'), await cell(/^\W*TA\W*$/, 'front'), await cell(/^\W*AT\W*$/, 'back'), await cell(/^\W*TA\W*$/, 'back')];
+	expect(Math.abs(atFront.width - taFront.width)).toBeLessThan(1);
+	expect(Math.abs(atBack.width - taBack.width)).toBeLessThan(1);
+	expect(Math.abs(atBack.x - taBack.x)).toBeLessThan(1);
+	expect(atFront.width).toBeGreaterThan(atBack.width + 10);
+	// The hooks, smaller than the word, are centred on it, not sat on its baseline.
+	const atWord = await box(page.locator('[data-answer]').filter({ hasText: /^\W*AT\W*$/ }));
+	for (const h of [atFront, atBack]) expect(Math.abs(h.y + h.height / 2 - (atWord.y + atWord.height / 2))).toBeLessThan(1.5);
+	expect(atFront.height).toBeLessThan(atWord.height - 5);
+	// The words are still in the middle, though the hooks either side are not equally wide.
+	const [ta, area] = [await box(page.locator('[data-answer]').filter({ hasText: /^\W*TA\W*$/ })), (await page.locator('[data-fit-area]').first().boundingBox())!];
+	expect(Math.abs(ta.x + ta.width / 2 - (area.x + area.width / 2))).toBeLessThan(3);
+
+	// The sections of Settings carry no "Synced" / "Not synced" badge.
+	await openPlayerSettings(page);
+	const dialog = page.getByRole('dialog', { name: 'Settings' });
+	await expect(dialog.getByRole('heading', { name: 'Display' })).toBeVisible();
+	await expect(dialog.getByText('Not synced', { exact: true })).toHaveCount(0);
+	await expect(dialog.getByText('Synced', { exact: true })).toHaveCount(0);
+	await dialog.getByRole('button', { name: 'Close' }).click();
+	// The sync status shows by default; hiding the status bar hides it too, and it has a setting of its own.
+	const synced = page.getByText('Synced', { exact: true });
+	await expect(synced).toBeVisible({ timeout: 30_000 });
+	await page.getByRole('button', { name: 'Hide status bar' }).click();
+	await expect(synced).toHaveCount(0);
+	await page.getByRole('button', { name: 'Show status bar' }).click();
+	await expect(synced).toBeVisible();
+	await playerSetting(page, 'Show the sync status', false);
+	await expect(synced).toHaveCount(0);
+	await expect(page.getByText('1 / 1')).toBeVisible();
+});
+
+test('on a phone the header is one line, and a setting\'s name is not squeezed beside its control', async ({ page }) => {
+	await newUser(page, 'narrow');
+	const port = await apiCascade(page, { name: 'Port', filters: { op: 'and', children: [{ type: 'anagram_match', negated: false, pattern: 'O P R T' }] } });
+	await page.setViewportSize({ width: 360, height: 740 });
+	await page.goto('/cascades');
+	const header = page.locator('header');
+	await expect(header.getByRole('button', { name: 'Show the sync status' })).toBeVisible({ timeout: 30_000 });
+	const box = async (l: ReturnType<typeof page.locator>) => (await l.boundingBox())!;
+	// One line: the name at the left and the account at the right share it.
+	const [name, account] = [await box(header.getByRole('link', { name: 'Acrodont' })), await box(header.getByRole('link', { name: /^narrow/ }))];
+	expect(Math.abs(name.y + name.height / 2 - (account.y + account.height / 2))).toBeLessThan(4);
+	// The sync status is its dot; a tap shows the word, another hides it.
+	const word = header.getByRole('status').getByText(/^(Synced|Syncing…|Waiting to sync)$/);
+	expect((await box(word)).width).toBeLessThan(3);
+	await header.getByRole('button', { name: 'Show the sync status' }).click();
+	expect((await box(word)).width).toBeGreaterThan(30);
+	// The word floats under the dot: the header is still one line, the account where it was.
+	const [name2, account2] = [await box(header.getByRole('link', { name: 'Acrodont' })), await box(header.getByRole('link', { name: /^narrow/ }))];
+	expect(Math.abs(name2.y + name2.height / 2 - (account2.y + account2.height / 2))).toBeLessThan(4);
+	expect(Math.abs(account2.x - account.x)).toBeLessThan(1);
+	expect((await box(word)).y).toBeGreaterThan(account2.y + account2.height / 2);
+	await header.getByRole('button', { name: 'Hide the sync status' }).click();
+
+	// In Settings a number goes under its name, and a checkbox stays at the end of its name's line: each name is one line.
+	await page.goto(port);
+	await openPlayerSettings(page);
+	const dialog = page.getByRole('dialog', { name: 'Settings' });
+	for (const label of ['Show the status bar', 'Definition width', 'Grade border width']) {
+		const text = dialog.locator('label', { hasText: new RegExp(`^${label}$`) });
+		await text.scrollIntoViewIfNeeded();
+		expect((await box(text)).height, label).toBeLessThan(30);
+	}
+	const [label, field, tick] = [
+		await box(dialog.locator('label', { hasText: /^Grade border width$/ })),
+		await box(dialog.getByLabel('Grade border width', { exact: true })),
+		await box(dialog.getByLabel('Show the status bar', { exact: true }))
+	];
+	expect(field.y).toBeGreaterThanOrEqual(label.y + label.height - 1);
+	const shown = await box(dialog.locator('label', { hasText: /^Show the status bar$/ }));
+	expect(Math.abs(tick.y + tick.height / 2 - (shown.y + shown.height / 2))).toBeLessThan(6);
+});
 
 // Deleting a level (PLAN.md § Deleting a level): any level but Level 1, from
-// the ladder in Preferences; the levels below move up one; the Trash lists it
+// the ladder in Settings; the levels below move up one; the Trash lists it
 // as deleted, and Restore brings it back as the deepest level.
 test('a level deleted from the ladder moves the deeper ones up and restores from the Trash', async ({ page }) => {
 	await newUser(page, 'dellevel');
@@ -101,7 +230,8 @@ test('a level deleted from the ladder moves the deeper ones up and restores from
 	expect(await playLevel(page, (i) => i < 2)).toMatch(/^Level 2/); // 2 missed: Level 3
 	await expect(page.getByText('Level 3 of 3')).toBeVisible({ timeout: 15_000 });
 	await openPlayerSettings(page);
-	const dialog = page.getByRole('dialog', { name: 'Preferences' });
+	const dialog = page.getByRole('dialog', { name: 'Settings' });
+	await expect(dialog.getByRole('button', { name: 'Delete Level 2' })).toBeVisible();
 	await expect(dialog.getByRole('button', { name: 'Delete Level 1' })).toHaveCount(0);
 	await dialog.getByRole('button', { name: 'Delete Level 2' }).click();
 	await expect(page.getByRole('alertdialog')).toContainText('The level below it moves up one.');
@@ -110,9 +240,10 @@ test('a level deleted from the ladder moves the deeper ones up and restores from
 	await dialog.getByRole('button', { name: 'Close' }).click();
 	await expect(page.getByText('Level 2 of 2')).toBeVisible({ timeout: 15_000 });
 	await page.goto('/trash');
-	await expect(page.getByText('Level 2 · 5')).toBeVisible({ timeout: 15_000 });
-	await expect(page.getByText('deleted', { exact: true })).toBeVisible();
-	await page.getByRole('button', { name: 'Restore' }).click();
+	// One entry: its group is open already.
+	const entry = page.getByRole('listitem').filter({ hasText: /^Level 2 · 5/ });
+	await expect(entry.getByText('deleted', { exact: true })).toBeVisible({ timeout: 15_000 });
+	await entry.getByRole('button', { name: 'Restore' }).click();
 	await expect(page.getByText('The Trash is empty.')).toBeVisible({ timeout: 15_000 });
 	await page.goto(player);
 	await expect(page.getByText('Level 3 of 3')).toBeVisible({ timeout: 30_000 });
@@ -127,7 +258,7 @@ test('a cascade trashed offline is listed in the Trash with "deleted forever 30 
 	await context.setOffline(true);
 	await page.getByRole('button', { name: 'Move to Trash' }).click();
 	await confirm(page, 'Move to Trash');
-	await expect(page.getByText('Offline trash')).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'Offline trash' })).toHaveCount(0);
 	await page.goto('/trash');
 	await expect(page.getByText('Offline trash (cascade in the Trash)')).toBeVisible();
 	await expect(page.getByText('deleted forever 30 days after this syncs')).toBeVisible();
@@ -239,15 +370,197 @@ test('a reveal marks the card correct by default, or missed when set; settings e
 	await expect(page.getByText('1 / 18')).toBeVisible({ timeout: 30_000 });
 	await press(page, 'Space');
 	await expect(page.locator('[data-grade="correct"]')).toBeVisible();
-	await playerPref(page, 'When an answer is revealed, mark it', 'missed');
+	await playerSetting(page, 'When an answer is revealed, mark it', 'missed');
 	await press(page, 'Space');
 	await expect(page.getByText('2 / 18')).toBeVisible();
 	await press(page, 'Space');
 	await expect(page.locator('[data-grade="missed"]')).toBeVisible();
-	// Each preference has an ⓘ that explains it on hover.
-	await page.goto('/account');
-	const row = page.getByText('Default clear threshold (%)', { exact: true }).locator('xpath=..');
-	await row.getByRole('button', { name: 'About this setting' }).hover();
-	await expect(page.getByRole('tooltip')).toContainText('The score a new cascade needs to clear a level');
+	// Each setting says what it does behind an ⓘ beside its name: hovering shows it,
+	// leaving hides it, and a click keeps it open until a click elsewhere.
+	await openPlayerSettings(page);
+	const settings = page.getByRole('dialog', { name: 'Settings' });
+	const text = 'The score a pass needs to clear a level of this cascade';
+	await expect(settings.getByText(text, { exact: false })).toHaveCount(0);
+	const tip = settings.locator(`[data-info^="${text}"]`);
+	await tip.hover();
+	await expect(page.getByRole('tooltip')).toContainText(text);
+	await settings.getByRole('heading', { name: 'Settings', exact: true }).hover();
+	await expect(page.getByRole('tooltip')).toHaveCount(0);
+	await tip.click();
+	await settings.getByRole('heading', { name: 'Settings', exact: true }).hover();
+	await expect(page.getByRole('tooltip')).toContainText(text);
+	// Nothing else is written under a setting or a heading: the rest is behind ⓘs too.
+	for (const more of ['drill what you missed before going on', 'come back up to clear it', 'the one you are studying included']) {
+		await expect(settings.getByText(more, { exact: false })).toHaveCount(0);
+		await expect(settings.locator(`[data-info*="${more}"]`).first()).toBeAttached();
+	}
 });
 
+
+// PLAN.md § Settings: a Definition cascade can show its word once, in the
+// question with its hooks and inner hooks once revealed, the answer being the
+// definition alone.
+test('a Definition cascade can show its word once, with its hooks, in the question', async ({ page }) => {
+	await newUser(page, 'defonce');
+	const port = await apiCascade(page, {
+		name: 'Port definitions',
+		quiz_type: 'definition',
+		filters: { op: 'and', children: [{ type: 'anagram_match', negated: false, pattern: 'O P R T' }] }
+	});
+	await page.goto(port);
+	await expect(page.getByText('1 / 1')).toBeVisible({ timeout: 30_000 });
+	await press(page, 'Space');
+	const question = page.locator('[data-question]');
+	// By default the answer shows the word again, with its hooks, over the definition.
+	await expect(page.locator('[data-definition]').filter({ hasText: 'a harbour' })).toBeVisible({ timeout: 30_000 });
+	await expect(page.locator('[data-answer]').filter({ hasText: /PORT/ })).toBeVisible();
+	await expect(question.locator('[data-hooks]')).toHaveCount(0);
+	/** The front hooks' colour, and the gap from them to the word's first letter (past its inner-hook dot's room). */
+	const hookLook = (hooks: Locator, word: Locator) =>
+		Promise.all([hooks.boundingBox(), word.locator(':scope > span').nth(1).boundingBox(), hooks.evaluate((h) => getComputedStyle(h).color), word.evaluate((w) => getComputedStyle(w).color)]).then(
+			([h, letters, color, wordColor]) => ({ gap: Math.round(letters!.x - (h!.x + h!.width)), color, wordColor })
+		);
+	const inAnswer = await hookLook(page.locator('[data-answer-rows] [data-hooks="front"]'), page.locator('[data-answer]'));
+	expect(inAnswer.color).toBe(inAnswer.wordColor);
+	await playerSetting(page, 'Show the word once, with its hooks, in the question', true);
+	// The word once: in the question, with its hooks; the answer is the definition alone.
+	await expect(page.locator('[data-answer]')).toHaveCount(0);
+	await expect(page.locator('[data-definition]').filter({ hasText: 'a harbour' })).toBeVisible();
+	await expect(question.locator('[data-hooks="front"]')).toContainText('s');
+	await expect(question).toContainText('PORT');
+	// Its hooks look as the answer's do: in the word's colour, as close to it.
+	const inQuestion = await hookLook(question.locator('[data-hooks="front"]'), question.locator('[data-hooks="front"] + span'));
+	expect(inQuestion).toEqual(inAnswer);
+});
+
+// PLAN.md § Answers: a word is centred whatever its hooks, which would be given
+// away if it moved for them; on a phone, hooks too wide for their half of a row
+// wrap inside it, and nothing shrinks for them. A Definition card's word in the
+// question does the same: centred before the reveal and after, never moving.
+test('on a phone, long hooks wrap in their half and never move the word off centre', async ({ page }) => {
+	test.setTimeout(180_000);
+	await newUser(page, 'hookfit');
+	await page.setViewportSize({ width: 360, height: 740 });
+	const hookSize = async (px: number) => {
+		await openPlayerSettings(page);
+		const input = page.getByRole('dialog', { name: 'Settings' }).getByLabel('Hook size', { exact: true });
+		await input.fill(String(px));
+		await input.press('Tab');
+		await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
+	};
+	const fontPx = (l: Locator) => l.evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+	/** The quiz area inside its padding and any scrollbar: where the answer and the question have to stay. */
+	const content = () =>
+		page.locator('[data-fit-area]').evaluate((e) => {
+			const r = e.getBoundingClientRect();
+			const s = getComputedStyle(e);
+			const left = r.left + e.clientLeft + parseFloat(s.paddingLeft);
+			const right = r.left + e.clientLeft + e.clientWidth - parseFloat(s.paddingRight);
+			return { left, right, centre: (left + right) / 2 };
+		});
+	/** A word's hooks, inside the screen and clear of its letters; how far off centre the letters are, and whether a hook cell wraps. */
+	async function row(front: Locator, letters: Locator, back: Locator) {
+		const [f, w, b] = await Promise.all([front, letters, back].map((l) => l.boundingBox({ timeout: 1_000 })));
+		if (!f || !w || !b) throw new Error('a row has no box yet');
+		const c = await content();
+		// Within a pixel, inside the area's padding.
+		expect(f.x).toBeGreaterThanOrEqual(c.left - 1);
+		expect(b.x + b.width).toBeLessThanOrEqual(c.right + 1);
+		expect(f.x + f.width).toBeLessThanOrEqual(w.x + 0.5);
+		expect(b.x).toBeGreaterThanOrEqual(w.x + w.width - 0.5);
+		const wraps = async (h: Locator, box: { height: number }) => box.height > 1.6 * (await fontPx(h));
+		return { offCentre: Math.abs(w.x + w.width / 2 - c.centre), wraps: (await wraps(front, f)) || (await wraps(back, b)) };
+	}
+
+	// An answer: AT has front hooks enopqrv and back hook e, TA front hook e and back hooks noprx.
+	await page.goto(await apiCascade(page, { name: 'At', filters: { op: 'and', children: [{ type: 'anagram_match', negated: false, pattern: 'A T' }] } }));
+	await expect(page.getByText('1 / 1')).toBeVisible({ timeout: 30_000 });
+	await press(page, 'Space');
+	await expect(page.locator('[data-answer]')).toHaveCount(2, { timeout: 30_000 });
+	const at = page.getByRole('listitem').filter({ has: page.locator('[data-answer]').filter({ hasText: /^\W*AT\W*$/ }) });
+	const atRow = () => row(at.locator('[data-hooks="front"]'), at.locator('[data-answer] > span').nth(1), at.locator('[data-hooks="back"]'));
+	const answerPx = () => fontPx(at.locator('[data-answer]'));
+	// Room for every hook beside its word: the word in the middle, nothing wrapping.
+	await expect(async () => {
+		const r = await atRow();
+		expect(r.offCentre).toBeLessThan(1.5);
+		expect(r.wraps).toBe(false);
+		expect(await answerPx()).toBe(36);
+	}).toPass({ timeout: 10_000 });
+	// Front hooks far wider than half: they wrap in their half, the word stays in the middle, and nothing shrinks.
+	await hookSize(64);
+	await expect(async () => {
+		const r = await atRow();
+		expect(r.offCentre).toBeLessThan(1.5);
+		expect(r.wraps).toBe(true);
+		expect(await answerPx()).toBe(36);
+		expect(await fontPx(page.locator('[data-definition]').first())).toBe(20);
+	}).toPass({ timeout: 10_000 });
+
+	// A Definition card with its word in the question: centred before the reveal, whatever
+	// hooks it is about to show, and still there after; the hooks wrap, nothing shrinks.
+	await page.goto(
+		await apiCascade(page, {
+			name: 'At definitions',
+			quiz_type: 'definition',
+			filters: { op: 'and', children: [{ type: 'anagram_match', negated: false, pattern: 'A T' }] }
+		})
+	);
+	await expect(page.getByText('1 / 2')).toBeVisible({ timeout: 30_000 });
+	await playerSetting(page, 'Show the word once, with its hooks, in the question', true);
+	await hookSize(96);
+	const question = page.locator('[data-question]');
+	const word = question.locator('[data-hooks="front"] + span');
+	const letters = word.locator(':scope > span').nth(1);
+	await expect(letters).toBeVisible();
+	await expect(question.locator('[data-hooks="front"] > span')).toBeHidden();
+	/** The word's box, its inner-hook dots' room included, off the area's centre. */
+	const centreOff = async () => {
+		const b = (await word.boundingBox())!;
+		return Math.abs(b.x + b.width / 2 - (await content()).centre);
+	};
+	await expect(async () => expect(await centreOff()).toBeLessThan(1)).toPass({ timeout: 10_000 });
+	const before = await letters.boundingBox();
+	await press(page, 'Space');
+	await expect(page.locator('[data-definition]')).toBeVisible({ timeout: 30_000 });
+	await expect(async () => {
+		const r = await row(question.locator('[data-hooks="front"]'), letters, question.locator('[data-hooks="back"]'));
+		expect(r.wraps).toBe(true);
+		expect(await centreOff()).toBeLessThan(1);
+		expect(Math.abs((await letters.boundingBox())!.x - before!.x)).toBeLessThan(1);
+		expect(await fontPx(question)).toBe(36);
+		expect(await fontPx(page.locator('[data-definition]'))).toBe(20);
+	}).toPass({ timeout: 10_000 });
+});
+
+// PLAN.md § Desktop layout: the Previous, Toggle and Show / Next buttons show
+// on a touch screen and in a window narrower than a setting's width, or always.
+test('the player\'s buttons show in a narrow window, at a width the user sets, or always', async ({ page }) => {
+	await newUser(page, 'buttons');
+	const port = await apiCascade(page, { name: 'Port', filters: { op: 'and', children: [{ type: 'anagram_match', negated: false, pattern: 'O P R T' }] } });
+	await page.goto(port);
+	await expect(page.getByText('1 / 1')).toBeVisible({ timeout: 30_000 });
+	const next = page.getByRole('button', { name: /^Show \/ Next ▸$/ });
+	const quizArea = page.getByRole('application', { name: 'Quiz area' });
+	// A mouse in a wide window: the desktop layout, no buttons.
+	await expect(quizArea).toBeVisible();
+	await expect(next).toHaveCount(0);
+	// Always: the buttons, with a mouse in a wide window.
+	await playerSetting(page, 'Show the Previous, Toggle and Show / Next buttons', 'always');
+	await expect(next).toBeVisible();
+	await expect(quizArea).toHaveCount(0);
+	await next.click();
+	await expect(page.locator('[data-grade="correct"]')).toBeVisible();
+	// Automatically, below a width the user sets: wider than this window, then narrower.
+	await playerSetting(page, 'Show the Previous, Toggle and Show / Next buttons', 'auto');
+	await expect(quizArea).toBeVisible();
+	await openPlayerSettings(page);
+	const width = page.getByRole('dialog', { name: 'Settings' }).getByLabel('A window is narrow below', { exact: true });
+	await width.fill('5000');
+	await width.press('Tab');
+	await expect(next).toBeVisible();
+	await width.fill('600');
+	await width.press('Tab');
+	await expect(quizArea).toBeVisible();
+	await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
+});

@@ -1,7 +1,8 @@
-//! PLAN.md § API → Cascades and sync (`POST /api/cascades`, start-over, card
+//! PLAN.md § API → Cascades and sync (`POST /api/cascades`, duplicate, card
 //! pages) and § Integration tests (creation for all three types, options,
-//! idempotent ids, the cascade limit and its races, search before the
-//! transaction, word-list totals, card pages with `keys=1`, account binding).
+//! idempotent ids, search before the transaction, word-list totals, card
+//! pages with `keys=1`, account binding). The storage limit and its races are
+//! `tests/storage.rs`.
 
 mod common;
 
@@ -20,8 +21,8 @@ fn length(min: i64, max: i64) -> Value {
 fn body(lexicon: &str, quiz_type: &str, filters: Value) -> Value {
     json!({
         "id": Uuid::new_v4(), "source_quiz_id": Uuid::new_v4(), "device_id": Uuid::new_v4(),
-        "at": "2026-01-01T00:00:00Z", "name": "A cascade", "lexicon": lexicon, "quiz_type": quiz_type,
-        "clear_threshold": 80, "segment_size": 0, "progression": "ladder", "require_alphabetical": false, "answer_mode": "flashcard",
+        "at": "2026-01-01T00:00:00Z", "name": format!("A cascade {}", Uuid::new_v4().simple()), "lexicon": lexicon, "quiz_type": quiz_type,
+        "clear_threshold": 80, "segment_size": 0, "progression": "ladder",
         "filters": filters,
     })
 }
@@ -70,16 +71,18 @@ async fn creation_for_all_three_types(pool: sqlx::PgPool) {
         let hash: u64 = source["questions_hash"].as_str().unwrap().parse().unwrap();
         let idx: Vec<u32> = (0..expected).collect();
         assert_eq!(hash, questions_hash(&idx));
-        // Positions come from the shared shuffle over idx 0…count−1.
-        let rows: Vec<(i32, i32)> = sqlx::query_as(
-            "SELECT question_idx, position FROM quiz_questions WHERE quiz_id = $1 ORDER BY position",
+        // The Source quiz holds every idx 0…count−1, ungraded; its order comes
+        // from the shared shuffle over them with the seed.
+        let rows: Vec<(i32, Option<String>)> = sqlx::query_as(
+            "SELECT question_idx, grade::text FROM quiz_questions WHERE quiz_id = $1 ORDER BY question_idx",
         )
         .bind(Uuid::parse_str(source["id"].as_str().unwrap()).unwrap())
         .fetch_all(app.db())
         .await
         .unwrap();
-        let order: Vec<i32> = rows.iter().map(|r| r.0).collect();
-        assert_eq!(order, shuffle(&idx, seed).into_iter().map(|i| i as i32).collect::<Vec<_>>());
+        assert_eq!(rows.iter().map(|r| r.0 as u32).collect::<Vec<_>>(), idx);
+        assert!(rows.iter().all(|r| r.1.is_none()));
+        assert_eq!(shuffle(&idx, seed).len(), idx.len());
         // The stored i64 reads back as the same u64.
         let stored: i64 = sqlx::query_scalar("SELECT shuffle_seed FROM quizzes WHERE id = $1")
             .bind(Uuid::parse_str(source["id"].as_str().unwrap()).unwrap())
@@ -88,13 +91,12 @@ async fn creation_for_all_three_types(pool: sqlx::PgPool) {
             .unwrap();
         assert_eq!(from_i64(stored), seed);
         // The question index is in alphabetical order of the key.
-        let keys: Vec<String> = sqlx::query_scalar(
-            "SELECT question_key FROM cascade_questions WHERE cascade_id = $1 ORDER BY idx",
-        )
-        .bind(Uuid::parse_str(b["id"].as_str().unwrap()).unwrap())
-        .fetch_all(app.db())
-        .await
-        .unwrap();
+        let text: String = sqlx::query_scalar("SELECT question_keys FROM cascades WHERE id = $1")
+            .bind(Uuid::parse_str(b["id"].as_str().unwrap()).unwrap())
+            .fetch_one(app.db())
+            .await
+            .unwrap();
+        let keys = acrodont::cascade::routes::split_keys(&text);
         let mut sorted = keys.clone();
         sorted.sort();
         assert_eq!(keys, sorted);
@@ -110,39 +112,51 @@ async fn creation_for_all_three_types(pool: sqlx::PgPool) {
     }
 }
 
-/// "creating a cascade with each combination of quiz options, and the Source
-/// quiz carrying the copy".
+/// "creating a cascade with each combination of quiz options": the cascade
+/// holds them, and the Source quiz no copy, since every level reads the cascade's.
 #[sqlx::test]
 async fn every_combination_of_quiz_options(pool: sqlx::PgPool) {
     let app = TestApp::new(pool).await;
     let mut c = app.seed_fixture_catalog("root").await;
     for seg in [0, 5, 40] {
         for prog in ["ladder", "drill"] {
-            for alpha in [false, true] {
-                let mut b = body("EN-FIX", "anagram", sevens());
-                b["segment_size"] = json!(seg);
-                b["progression"] = json!(prog);
-                b["require_alphabetical"] = json!(alpha);
-                let r = c.post("/api/cascades", b).await;
-                assert_eq!(r.status, StatusCode::CREATED);
-                let j = r.json();
-                for row in [&j["cascade"], &j["source_quiz"]] {
-                    assert_eq!(row["segment_size"], seg);
-                    assert_eq!(row["progression"], prog);
-                    assert_eq!(row["require_alphabetical"], alpha);
-                }
+            let mut b = body("EN-FIX", "anagram", sevens());
+            b["segment_size"] = json!(seg);
+            b["progression"] = json!(prog);
+            let r = c.post("/api/cascades", b).await;
+            assert_eq!(r.status, StatusCode::CREATED);
+            let j = r.json();
+            assert_eq!(j["cascade"]["segment_size"], seg);
+            assert_eq!(j["cascade"]["progression"], prog);
+            let q = &j["source_quiz"];
+            for k in ["segment_size", "progression", "options_changed_at", "options_seq", "options_device_id", "require_alphabetical"] {
+                assert!(q.get(k).is_none(), "{k}");
             }
         }
     }
-    // Answer mode is the cascade's own, as the request gives it, and required like the options.
-    for mode in ["flashcard", "typed"] {
-        let mut b = body("EN-FIX", "anagram", sevens());
-        b["answer_mode"] = json!(mode);
-        assert_eq!(c.post("/api/cascades", b).await.json()["cascade"]["answer_mode"], mode);
-    }
+    // A preset's settings in the request are the cascade's starting settings,
+    // each a change made at the creation's `at`; none, the defaults.
     let mut b = body("EN-FIX", "anagram", sevens());
-    b.as_object_mut().unwrap().remove("answer_mode");
-    assert_eq!(c.post("/api/cascades", b).await.status, StatusCode::BAD_REQUEST);
+    b["settings"] = json!({ "answer_mode": "typed", "question_size_px": 40, "show_hooks": null });
+    let r = c.post("/api/cascades", b).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());
+    let at = "2026-01-01T00:00:00.000Z";
+    assert_eq!(
+        r.json()["cascade"]["settings"],
+        json!({ "answer_mode": { "value": "typed", "at": at }, "question_size_px": { "value": 40, "at": at },
+                "show_hooks": { "value": null, "at": at } })
+    );
+    let r = c.post("/api/cascades", body("EN-FIX", "anagram", sevens())).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());
+    assert_eq!(r.json()["cascade"]["settings"], json!({}));
+    // A value out of range, or a setting it cannot name, is a field error.
+    for bad in [json!({ "answer_mode": "spoken" }), json!({ "Bad-Name": 1 }), json!([1])] {
+        let mut b = body("EN-FIX", "anagram", sevens());
+        b["settings"] = bad;
+        let r = c.post("/api/cascades", b).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.json());
+        assert_eq!(r.json()["errors"][0]["field"], "settings");
+    }
     // The threshold and the three options are required; a bad value is a field error.
     let mut b = body("EN-FIX", "anagram", sevens());
     b["segment_size"] = json!(4);
@@ -152,16 +166,27 @@ async fn every_combination_of_quiz_options(pool: sqlx::PgPool) {
     assert_eq!(c.post("/api/cascades", b).await.status, StatusCode::BAD_REQUEST);
 }
 
-/// "A repeated `POST /api/cascades` or start-over with the same `id` returns
-/// the existing cascade and takes no second slot; an `id` held by another user
-/// is refused."
+/// Puts the account exactly at its storage limit, through the per-account
+/// override.
+async fn fill_to_the_limit(app: &TestApp, user: &str) {
+    sqlx::query("UPDATE users SET storage_limit_bytes = storage_bytes WHERE username = $1")
+        .bind(user)
+        .execute(app.db())
+        .await
+        .unwrap();
+}
+
+/// "A repeated `POST /api/cascades` or duplicate with the same `id` returns
+/// the existing cascade and takes no second share of storage; an `id` held by
+/// another user is refused."
 #[sqlx::test]
 async fn creation_is_idempotent_by_device_minted_ids(pool: sqlx::PgPool) {
-    let app = TestApp::with(pool, &[("MAX_CASCADES_PER_USER", "1")]).await;
+    let app = TestApp::new(pool).await;
     let mut c = app.seed_fixture_catalog("root").await;
     let b = body("EN-FIX", "anagram", sevens());
     let first = c.post("/api/cascades", b.clone()).await;
     assert_eq!(first.status, StatusCode::CREATED);
+    fill_to_the_limit(&app, "root").await;
     let again = c.post("/api/cascades", b.clone()).await;
     assert_eq!(again.status, StatusCode::OK, "at the limit, the retry is still answered");
     assert_eq!(again.json()["cascade"], first.json()["cascade"]);
@@ -174,24 +199,27 @@ async fn creation_is_idempotent_by_device_minted_ids(pool: sqlx::PgPool) {
     let mut b2 = body("EN-FIX", "anagram", sevens());
     b2["source_quiz_id"] = b["source_quiz_id"].clone();
     assert_eq!(bob.post("/api/cascades", b2).await.status, StatusCode::CONFLICT);
-    // Start over, repeated with the same id.
-    let app2 = TestApp::with(app.db().clone(), &[("MAX_CASCADES_PER_USER", "5")]).await;
-    let mut c2 = Client::new(&app2, "203.0.113.1");
+    // Duplicate, repeated with the same id, with room for it.
+    sqlx::query("UPDATE users SET storage_limit_bytes = NULL").execute(app.db()).await.unwrap();
+    let mut c2 = Client::new(&app, "203.0.113.1");
     c2.cookies = c.cookies.clone();
     c2.user_id = c.user_id;
     let so = json!({ "id": Uuid::new_v4(), "source_quiz_id": Uuid::new_v4(), "device_id": Uuid::new_v4(),
                      "at": "2026-01-01T00:00:00Z" });
-    let path = format!("/api/cascades/{}/start-over", b["id"].as_str().unwrap());
+    let path = format!("/api/cascades/{}/duplicate", b["id"].as_str().unwrap());
     let r1 = c2.post(&path, so.clone()).await;
     assert_eq!(r1.status, StatusCode::CREATED, "{:?}", r1.json());
+    let used: i64 = sqlx::query_scalar("SELECT storage_bytes FROM users WHERE username = 'root'").fetch_one(app.db()).await.unwrap();
     let r2 = c2.post(&path, so).await;
     assert_eq!(r2.status, StatusCode::OK);
     assert_eq!(count(&app, "cascades").await, 2);
+    let after: i64 = sqlx::query_scalar("SELECT storage_bytes FROM users WHERE username = 'root'").fetch_one(app.db()).await.unwrap();
+    assert_eq!(after, used, "the retry is counted once");
 }
 
 #[sqlx::test]
-async fn start_over_copies_the_spec_threshold_and_options(pool: sqlx::PgPool) {
-    let app = TestApp::with(pool, &[("MAX_CASCADES_PER_USER", "2")]).await;
+async fn duplicate_copies_the_spec_threshold_and_options_and_takes_the_devices_settings(pool: sqlx::PgPool) {
+    let app = TestApp::new(pool).await;
     let mut c = app.seed_fixture_catalog("root").await;
     let mut b = body("EN-FIX", "leave_value", json!({ "op": "and", "children": [
         { "type": "leave_value", "negated": false, "min": 30.0, "max": null },
@@ -202,12 +230,22 @@ async fn start_over_copies_the_spec_threshold_and_options(pool: sqlx::PgPool) {
     b["progression"] = json!("drill");
     let r = c.post("/api/cascades", b.clone()).await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());
+    // A cascade made with no preset has no settings changes.
+    let o = r.json()["cascade"].clone();
+    assert_eq!(o["settings"], json!({}));
+    // The copy starts with the settings the duplicating device sends: the
+    // original's as they are there, each a change made at the copy's creation.
+    let shown = json!({ "show_definitions": false, "reveal_correct": false, "leave_value_decimals": 3,
+                        "show_probability": true, "question_size_px": 48 });
     let so = json!({ "id": Uuid::new_v4(), "source_quiz_id": Uuid::new_v4(), "device_id": Uuid::new_v4(),
-                     "at": "2026-01-01T00:00:00Z" });
-    let r = c.post(&format!("/api/cascades/{}/start-over", b["id"].as_str().unwrap()), so).await;
+                     "at": "2026-01-02T00:00:00Z", "settings": shown });
+    let r = c.post(&format!("/api/cascades/{}/duplicate", b["id"].as_str().unwrap()), so).await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());
     let n = r.json()["cascade"].clone();
-    assert_eq!(n["name"], "Blank leaves");
+    for (k, v) in shown.as_object().unwrap() {
+        assert_eq!(n["settings"][k], json!({ "value": v, "at": "2026-01-02T00:00:00.000Z" }), "{k}");
+    }
+    assert_eq!(n["name"], "Blank leaves (2)", "the original's name with the next free number");
     assert_eq!(n["clear_threshold"], 90);
     assert_eq!(n["segment_size"], 5);
     assert_eq!(n["progression"], "drill");
@@ -222,12 +260,15 @@ async fn start_over_copies_the_spec_threshold_and_options(pool: sqlx::PgPool) {
     assert_eq!(specs.len(), 2);
     assert_ne!(specs[0].0, specs[1].0);
     assert!(specs.iter().all(|s| s.1 == "leave_value"));
-    // At the limit, Start over is refused.
+    // And the same storage: the same rows.
+    assert_eq!(n["storage_bytes"], o["storage_bytes"]);
+    // At the limit, Duplicate is refused.
+    fill_to_the_limit(&app, "root").await;
     let so = json!({ "id": Uuid::new_v4(), "source_quiz_id": Uuid::new_v4(), "device_id": Uuid::new_v4(),
                      "at": "2026-01-01T00:00:00Z" });
-    let r = c.post(&format!("/api/cascades/{}/start-over", b["id"].as_str().unwrap()), so).await;
+    let r = c.post(&format!("/api/cascades/{}/duplicate", b["id"].as_str().unwrap()), so).await;
     assert_eq!(r.status, StatusCode::CONFLICT);
-    assert_eq!(r.json()["error"], "cascade_limit");
+    assert_eq!(r.json()["error"], "storage_limit");
 }
 
 #[sqlx::test]
@@ -306,8 +347,13 @@ async fn word_list_totals_on_creation_and_preview(pool: sqlx::PgPool) {
     let r = c.post("/api/cascades", body("EN-FIX", "definition", big)).await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());
     assert_eq!(r.json()["cascade"]["question_count"], 1);
-    let rows: i64 = count(&app, "search_condition_words").await;
-    assert_eq!(rows, 300_000);
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(length(entries) - length(replace(entries, E'\\n', ''))), 0)::int8 FROM search_conditions",
+    )
+    .fetch_one(app.db())
+    .await
+    .unwrap();
+    assert_eq!(stored, 300_000, "every entry stored, one per line");
 
     let eight: Vec<Value> = (0..8)
         .map(|_| json!({ "type": "in_word_list", "negated": false, "entries": vec!["QI"; 250_000] }))
@@ -329,38 +375,19 @@ async fn word_list_totals_on_creation_and_preview(pool: sqlx::PgPool) {
     assert_eq!(count(&app, "search_specs").await, before, "nothing written");
 }
 
-/// "the cascade limit, including trashed cascades counting toward it and two
-/// simultaneous creations competing for the last slot".
-#[sqlx::test]
-async fn the_cascade_limit(pool: sqlx::PgPool) {
-    let app = TestApp::with(pool, &[("MAX_CASCADES_PER_USER", "2")]).await;
-    let mut c = app.seed_fixture_catalog("root").await;
-    let first = body("EN-FIX", "anagram", sevens());
-    assert_eq!(c.post("/api/cascades", first.clone()).await.status, StatusCode::CREATED);
-    sqlx::query("UPDATE cascades SET trashed_at = now()").execute(app.db()).await.unwrap();
-    let mut other = Client::new(&app, "203.0.113.2");
-    other.cookies = c.cookies.clone();
-    other.user_id = c.user_id;
-    let (a, b) = tokio::join!(
-        c.post("/api/cascades", body("EN-FIX", "anagram", sevens())),
-        other.post("/api/cascades", body("EN-FIX", "definition", sevens()))
-    );
-    let mut statuses = [a.status, b.status];
-    statuses.sort();
-    assert_eq!(statuses, [StatusCode::CREATED, StatusCode::CONFLICT]);
-    let refused = if a.status == StatusCode::CONFLICT { a } else { b };
-    assert_eq!(refused.json(), json!({ "error": "cascade_limit", "limit": 2, "count": 2 }));
-    assert_eq!(count(&app, "cascades").await, 2);
-}
-
 /// "A cascade creation runs its search before opening a transaction: with a
 /// slow search, the purge task for the same user acquires that user's row
 /// while the search is still running, and neither blocks the other; a
-/// creation over the limit is refused before the search runs at all, and one
-/// that loses the limit race after searching is refused with `409`."
+/// creation from an account at its storage limit is refused before the search
+/// runs at all, and one that loses the race for the last space after searching
+/// is refused with `409`." The limit holds either cascade, not both.
 #[sqlx::test]
 async fn the_search_runs_before_the_transaction(pool: sqlx::PgPool) {
-    let app = TestApp::with(pool, &[("SEARCH_CONCURRENCY", "1"), ("SEARCH_TIMEOUT_MS", "20000"), ("MAX_CASCADES_PER_USER", "1")]).await;
+    let app = TestApp::with(
+        pool,
+        &[("SEARCH_CONCURRENCY", "1"), ("SEARCH_TIMEOUT_MS", "20000"), ("MAX_STORAGE_BYTES_PER_USER", "3000")],
+    )
+    .await;
     let c = app.seed_fixture_catalog("root").await;
     let user_id = c.user_id.unwrap();
     // A slow search: the only permit is held, so both creations wait inside
@@ -403,8 +430,9 @@ async fn the_search_runs_before_the_transaction(pool: sqlx::PgPool) {
     statuses.sort();
     // One wins; the other loses the limit race after searching.
     assert_eq!(statuses, [StatusCode::CREATED, StatusCode::CONFLICT]);
-    // Over the limit, a creation is refused before its search: with the permit
+    // At the limit, a creation is refused before its search: with the permit
     // held it answers 409 at once, not 503.
+    fill_to_the_limit(&app, "root").await;
     let _held = app.state.search_permits.clone().acquire_owned().await.unwrap();
     let mut cl = Client::new(&app, "203.0.113.1");
     cl.cookies = c.cookies.clone();
@@ -413,6 +441,8 @@ async fn the_search_runs_before_the_transaction(pool: sqlx::PgPool) {
         .await
         .expect("answered without waiting for a permit");
     assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.json()["error"], "storage_limit");
+    assert_eq!(r.json()["needed"], 0, "not known before the search");
 }
 
 // ---------------------------------------------------------------------------
@@ -439,11 +469,13 @@ async fn card_pages(pool: sqlx::PgPool) {
     let words: Vec<&str> = aeinrst["answer"].as_array().unwrap().iter().map(|w| w["word"].as_str().unwrap()).collect();
     assert_eq!(words, ["ANESTRI", "ANTSIER", "NASTIER", "RATINES", "RETAINS", "RETINAS", "RETSINA", "STAINER", "STEARIN"]);
     assert!(aeinrst["answer"][0].get("front_hooks").is_none() && aeinrst["answer"][0].get("definition").is_none());
+    assert!(aeinrst["answer"][0].get("probability_order").is_none(), "the probability order comes with the hooks");
     // With hooks and definitions.
     let r = c.get(&format!("/api/cascades/{id}/cards?from=0&limit=18&hooks=1&definitions=1")).await;
     let card = r.json().as_array().unwrap().iter().find(|c| c["key"] == "AEINRST").unwrap().clone();
     assert!(card["answer"][0]["definition"].is_string());
     assert_eq!(card["answer"][0]["front_hooks"], "");
+    assert!(card["answer"][0]["probability_order"].as_u64().is_some_and(|p| p >= 1), "{card}");
     // With hooks, each word says whether it has a front and a back inner hook.
     assert!(card["answer"][0]["front_inner"].is_boolean() && card["answer"][0]["back_inner"].is_boolean());
     // keys=1: `{ from, keys }`, the same keys in the same order as the full form.
@@ -489,6 +521,7 @@ async fn card_pages(pool: sqlx::PgPool) {
     assert_eq!(card["answer"], "the vital force in Chinese thought [n -S]");
     assert_eq!(card["word"]["word"], "QI");
     assert!(card["word"]["front_hooks"].is_string() && card["word"]["back_hooks"].is_string());
+    assert!(card["word"]["probability_order"].as_u64().is_some_and(|p| p >= 1), "{card}");
     assert!(card["word"]["front_inner"].is_boolean() && card["word"]["back_inner"].is_boolean());
     let lv = create(&mut c, "EN-FIX", "leave_value", json!({ "op": "and", "children": [
         { "type": "leave_value", "negated": false, "min": 0.1, "max": 0.3 } ] })).await;
@@ -555,4 +588,145 @@ async fn card_pages_draw_on_the_download_bucket(pool: sqlx::PgPool) {
     // Spending one bucket leaves the others untouched.
     let r = c.post("/api/search/preview", json!({ "lexicon": "EN-FIX", "quiz_type": "anagram", "filters": sevens() })).await;
     assert_eq!(r.status, StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn an_account_s_cascades_each_have_their_own_name(pool: sqlx::PgPool) {
+    let app = TestApp::new(pool).await;
+    let mut c = app.seed_fixture_catalog("root").await;
+    let named = |name: &str| {
+        let mut b = body("EN-FIX", "anagram", sevens());
+        b["name"] = json!(name);
+        b
+    };
+    let first = named("Sevens");
+    let r = c.post("/api/cascades", first.clone()).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());
+    let id = Uuid::parse_str(first["id"].as_str().unwrap()).unwrap();
+    // The same request again is the same cascade, not a second one of that name.
+    assert_eq!(c.post("/api/cascades", first.clone()).await.status, StatusCode::OK);
+    // A second cascade of the name is refused on the field, before any search is spent.
+    let refused = |r: &common::TestResponse| {
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.json());
+        assert_eq!(r.json()["errors"][0]["field"], "name");
+        assert_eq!(
+            r.json()["errors"][0]["message"],
+            "You already have a cascade named “Sevens”. Each cascade needs its own name, the Trash included."
+        );
+    };
+    refused(&c.post("/api/cascades", named("Sevens")).await);
+    // Names differing in case or spacing are different names.
+    assert_eq!(c.post("/api/cascades", named("sevens")).await.status, StatusCode::CREATED);
+    // In the Trash it still holds its name.
+    sqlx::query("UPDATE cascades SET trashed_at = now() WHERE id = $1").bind(id).execute(app.db()).await.unwrap();
+    refused(&c.post("/api/cascades", named("Sevens")).await);
+    // Another account's cascades are no concern.
+    let mut other = app.signed_in("other").await;
+    assert_eq!(other.post("/api/cascades", named("Sevens")).await.status, StatusCode::CREATED);
+
+    // Duplicate numbers the new cascade after the original, skipping numbers in use.
+    let duplicate = |from: Uuid| {
+        (
+            format!("/api/cascades/{from}/duplicate"),
+            json!({ "id": Uuid::new_v4(), "source_quiz_id": Uuid::new_v4(), "device_id": Uuid::new_v4(), "at": "2026-01-01T00:00:00Z" }),
+        )
+    };
+    let (path, b) = duplicate(id);
+    let r = c.post(&path, b).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());
+    assert_eq!(r.json()["cascade"]["name"], "Sevens (2)");
+    let second = Uuid::parse_str(r.json()["cascade"]["id"].as_str().unwrap()).unwrap();
+    let (path, b) = duplicate(id);
+    assert_eq!(c.post(&path, b).await.json()["cascade"]["name"], "Sevens (3)");
+    // From a numbered cascade, the number is replaced, not added to.
+    let (path, b) = duplicate(second);
+    assert_eq!(c.post(&path, b).await.json()["cascade"]["name"], "Sevens (4)");
+    // A name at the limit is cut to make room for its number.
+    let long = "x".repeat(200);
+    let b = named(&long);
+    let long_id = Uuid::parse_str(b["id"].as_str().unwrap()).unwrap();
+    assert_eq!(c.post("/api/cascades", b).await.status, StatusCode::CREATED);
+    let (path, b) = duplicate(long_id);
+    let r = c.post(&path, b).await;
+    assert_eq!(r.json()["cascade"]["name"], format!("{} (2)", "x".repeat(196)));
+
+    // Purged, a cascade gives its name back.
+    sqlx::query("DELETE FROM cascades WHERE id = $1").bind(id).execute(app.db()).await.unwrap();
+    assert_eq!(c.post("/api/cascades", named("Sevens")).await.status, StatusCode::CREATED);
+    // And the constraint itself holds, whatever the application checks.
+    let dup = sqlx::query("UPDATE cascades SET name = 'sevens' WHERE user_id = (SELECT id FROM users WHERE username = 'root') AND name = 'Sevens'")
+        .execute(app.db())
+        .await;
+    assert!(dup.is_err_and(|e| matches!(&e, sqlx::Error::Database(d) if d.constraint() == Some("cascades_user_id_name_key"))));
+}
+
+/// "`POST /api/cascades/:id/name` renames one of the account's cascades: the
+/// same name again changes nothing, a name another cascade has is a field
+/// error, another account's cascade is not found, and the account's other
+/// devices pull the new name."
+#[sqlx::test]
+async fn rename_checks_the_name_and_reaches_the_other_devices(pool: sqlx::PgPool) {
+    let app = TestApp::new(pool).await;
+    let mut c = app.seed_fixture_catalog("root").await;
+    let mut a = body("EN-FIX", "anagram", sevens());
+    a["name"] = json!("Sevens");
+    assert_eq!(c.post("/api/cascades", a.clone()).await.status, StatusCode::CREATED);
+    let mut other = body("EN-FIX", "anagram", sevens());
+    other["name"] = json!("Taken");
+    assert_eq!(c.post("/api/cascades", other).await.status, StatusCode::CREATED);
+    let id = a["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/cascades/{id}/name");
+    let device = Uuid::new_v4();
+
+    // Another device of the same account, up to date before the rename.
+    let mut c2 = Client::new(&app, "203.0.113.2");
+    c2.cookies = c.cookies.clone();
+    c2.user_id = c.user_id;
+    let mut phone = common::sync::Device::new(c2);
+    phone.sync_all(vec![]).await;
+
+    let r = c.post(&path, json!({ "name": "Sevens to study", "device_id": device })).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    assert_eq!(r.json()["cascade"]["name"], "Sevens to study");
+    assert_eq!(r.json()["cascade"]["id"], json!(id));
+    assert!(r.json()["sync_seq"].is_string());
+
+    // The other device pulls the new name.
+    let (_, pages) = phone.sync_all(vec![]).await;
+    let pulled = common::sync::rows(&pages, "cascades");
+    let row = pulled.iter().find(|r| r["id"] == json!(id)).expect("the renamed cascade is pulled");
+    assert_eq!(row["name"], "Sevens to study");
+
+    // The same name again: the row, unchanged, and nothing for a device to pull.
+    let r = c.post(&path, json!({ "name": "Sevens to study", "device_id": device })).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.json().get("sync_seq").is_none());
+    let (_, pages) = phone.sync_all(vec![]).await;
+    assert!(common::sync::rows(&pages, "cascades").is_empty());
+
+    // A name the account's other cascade has.
+    let r = c.post(&path, json!({ "name": "Taken", "device_id": device })).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let e = &r.json()["errors"][0];
+    assert_eq!(e["field"], "name");
+    assert!(e["message"].as_str().unwrap().starts_with("You already have a cascade named “Taken”."), "{e}");
+
+    // No name, and a name too long.
+    for bad in [String::new(), "x".repeat(201)] {
+        let r = c.post(&path, json!({ "name": bad, "device_id": device })).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST);
+        assert_eq!(r.json()["errors"][0]["field"], "name");
+    }
+    let name: String = sqlx::query_scalar("SELECT name FROM cascades WHERE id = $1::uuid")
+        .bind(&id)
+        .fetch_one(app.db())
+        .await
+        .unwrap();
+    assert_eq!(name, "Sevens to study", "a refused rename changes nothing");
+
+    // Another account's cascade, and one that does not exist.
+    let mut bob = app.signed_in("bob").await;
+    assert_eq!(bob.post(&path, json!({ "name": "Mine", "device_id": device })).await.status, StatusCode::NOT_FOUND);
+    let missing = format!("/api/cascades/{}/name", Uuid::new_v4());
+    assert_eq!(c.post(&missing, json!({ "name": "Mine", "device_id": device })).await.status, StatusCode::NOT_FOUND);
 }

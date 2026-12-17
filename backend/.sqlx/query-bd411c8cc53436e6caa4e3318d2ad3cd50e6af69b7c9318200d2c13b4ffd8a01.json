@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.definitions_revision, l.playability_revision, w.words\n         FROM lexicons l JOIN lexicon_words w ON w.lexicon_id = l.id WHERE l.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "definitions_revision",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "lexicons",
+            "name": "definitions_revision"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "playability_revision",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "lexicons",
+            "name": "playability_revision"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "words",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "lexicon_words",
+            "name": "words"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int2"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bd411c8cc53436e6caa4e3318d2ad3cd50e6af69b7c9318200d2c13b4ffd8a01"
+}

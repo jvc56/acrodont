@@ -1,0 +1,50 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, lexicon_id, values_revision FROM leave_sets ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "leave_sets",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "lexicon_id",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "leave_sets",
+            "name": "lexicon_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "values_revision",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "leave_sets",
+            "name": "values_revision"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "057ad3bf872a5b11a351873affa4ba1e2b55acdd61334388d085d0897d7007f4"
+}

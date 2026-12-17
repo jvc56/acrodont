@@ -1,7 +1,8 @@
 // What the Cascades and Trash pages show, from the local view (PLAN.md
 // § Cascades page, § Trash page, § On the device → Downloads). Everything
 // here works offline.
-import { APPLY_STORES } from '$lib/local/apply';
+import { levelBytes } from './storage';
+import { APPLY_STORES, optsOf } from '$lib/local/apply';
 import type { UserDb } from '$lib/local/db';
 import { getMeta } from '$lib/local/meta';
 import type { AttemptRow, CascadeRow, QuizRow } from '$lib/local/rows';
@@ -11,18 +12,10 @@ import { levelRows, type LevelRow } from '$lib/player/ladder';
 import { percent } from '$lib/player/banner';
 import { DownloadManager } from '$lib/sync/downloads';
 import { policy } from '$lib/sync/policy';
-import { AUTO_KEEP_OFFLINE_ROWS } from '$lib/sync/config';
 
-export { DEFAULT_CASCADE_LIMIT, cascadeWarning } from './limits';
 
-export type OfflineState = 'available' | 'downloading' | 'answers_need_connection' | 'not_downloaded';
-
-/** The Keep offline toggle's hint for a cascade above AUTO_KEEP_OFFLINE_ROWS (§ Downloads). */
-export function keepHint(s: CascadeSummary, opened: boolean): string | null {
-	const active = s.levels.reduce((n, r) => n + r.size, 0);
-	if (s.keptByUser || active <= AUTO_KEEP_OFFLINE_ROWS) return null;
-	return opened ? (s.keptAutomatically ? 'kept automatically for its size' : null) : 'kept automatically once opened';
-}
+/** `checking` until offlineStates has counted the cascade's rows, which the list does not wait for. */
+export type OfflineState = 'available' | 'downloading' | 'answers_need_connection' | 'not_downloaded' | 'checking';
 
 export interface CascadeSummary {
 	cascade: CascadeRow;
@@ -32,20 +25,17 @@ export interface CascadeSummary {
 	offline: OfflineState;
 	/** 0–100 while downloading. */
 	progress: number;
-	keptByUser: boolean;
-	keptAutomatically: boolean;
 }
 
 /** `segments of 40 · drill`, or nothing when every option is at its default. */
-export function optionsSummary(o: { segment_size: number; progression: string; require_alphabetical: boolean }): string {
+export function optionsSummary(o: { segment_size: number; progression: string }): string {
 	const parts: string[] = [];
 	if (o.segment_size > 0) parts.push(`segments of ${o.segment_size}`);
 	if (o.progression === 'drill') parts.push('drill');
-	if (o.require_alphabetical) parts.push('alphabetical');
 	return parts.join(' · ');
 }
 
-/** `L1 · 250 (waiting, run 3 of 7) → L2 · 38 (waiting) → L3 · 9 (4/9 done, 44.44%)`. */
+/** `L1 · 250 (waiting, segment 3 of 7) → L2 · 38 (waiting) → L3 · 9 (4/9 done, 44.44%)`. */
 export function ladderText(rows: LevelRow[]): string {
 	return rows
 		.map((r) => {
@@ -54,7 +44,7 @@ export function ladderText(rows: LevelRow[]): string {
 			const pct = ((done / Math.max(1, r.size)) * 100).toFixed(2);
 			let state = r.current ? `${done}/${r.size} done, ${pct}%` : 'waiting';
 			if (r.downloading) state = 'waiting for download';
-			const run = r.run ? `, ${r.run.split(' · ')[0]}` : '';
+			const run = r.run ? `, ${r.run}` : '';
 			return `L${r.level} · ${r.size} (${state}${run})`;
 		})
 		.join(' → ');
@@ -88,10 +78,14 @@ export async function offlineState(db: UserDb, c: CascadeRow, online: boolean): 
 	return { state: 'downloading', progress: Math.floor(((keys + cards) * 50) / Math.max(1, c.question_count)) };
 }
 
-/** The Cascades page: live cascades, newest activity first. */
-export async function cascadeSummaries(db: UserDb, online: boolean): Promise<CascadeSummary[]> {
-	const keep = new Set(await getMeta(db, 'keep_offline'));
-	const pol = await policy(db);
+/**
+ * The Cascades page: live cascades, newest activity first. With `offline`
+ * false each one's badge is `checking`: the badge counts the cascade's
+ * downloaded rows, which for a cascade of 100,000 questions takes IndexedDB
+ * a second or more on a phone, so the page draws the list first and fills
+ * the badges in with offlineStates.
+ */
+export async function cascadeSummaries(db: UserDb, online: boolean, offline = true): Promise<CascadeSummary[]> {
 	const out: CascadeSummary[] = [];
 	for (const c of await allCascades(db)) {
 		if (c.trashed_at !== null) continue;
@@ -99,19 +93,27 @@ export async function cascadeSummaries(db: UserDb, online: boolean): Promise<Cas
 		const quizzes = await view.quizzesOf(t, c.id);
 		const attempts: AttemptRow[] = [];
 		for (const q of quizzes) attempts.push(...(await view.attemptsOf(t, q.id)));
-		const { state, progress } = await offlineState(db, c, online);
+		const { state, progress } = offline ? await offlineState(db, c, online) : { state: 'checking' as const, progress: 0 };
 		out.push({
 			cascade: c,
 			options: optionsSummary(c),
-			levels: levelRows(quizzes, c.depth, attempts),
+			levels: levelRows(optsOf(c), quizzes, c.depth, attempts),
 			completedAt: c.completed_at,
 			offline: state,
-			progress,
-			keptByUser: keep.has(c.id),
-			keptAutomatically: pol.autoKept.has(c.id)
+			progress
 		});
 	}
 	return out.sort((a, b) => b.cascade.last_activity_at.localeCompare(a.cascade.last_activity_at));
+}
+
+/** Each listed cascade's badge, one at a time, handed over as soon as it is known. */
+export async function offlineStates(
+	db: UserDb,
+	list: CascadeSummary[],
+	online: boolean,
+	each: (id: string, s: { state: OfflineState; progress: number }) => void
+): Promise<void> {
+	for (const s of list) each(s.cascade.id, await offlineState(db, s.cascade, online));
 }
 
 // ---------------------------------------------------------------------------
@@ -129,6 +131,8 @@ export interface TrashEntry {
 	/** When it will be purged; null while the date is provisional ("deleted forever 30 days after this syncs"). */
 	purgesAt: string | null;
 	provisional: boolean;
+	/** The storage Delete forever frees: the whole cascade's, or one level's (PLAN.md § Storage limit). */
+	bytes: number;
 }
 
 export interface TrashGroup {
@@ -138,6 +142,8 @@ export interface TrashGroup {
 	earliest: string | null;
 	/** The cascade's rows are not on this device: a restore "downloads when online". */
 	notHere: boolean;
+	/** The storage the group's entries hold: a trashed cascade's own, or its cleared levels'. */
+	bytes: number;
 }
 
 const DAY = 86_400_000;
@@ -161,7 +167,8 @@ export async function trashGroups(db: UserDb): Promise<TrashGroup[]> {
 				score: null,
 				outcome: null,
 				purgesAt: provisional ? null : plus(c.trashed_at!, days),
-				provisional
+				provisional,
+				bytes: c.storage_bytes ?? 0
 			});
 		}
 		for (const q of await view.quizzesOf(t, c.id)) {
@@ -180,7 +187,8 @@ export async function trashGroups(db: UserDb): Promise<TrashGroup[]> {
 				score: finished ? percent(finished.correct_count, finished.question_count) : null,
 				outcome: finished ? finished.outcome : 'deleted',
 				purgesAt: provisional || trashed ? null : plus(q.cleared_at!, days),
-				provisional: provisional && !trashed
+				provisional: provisional && !trashed,
+				bytes: levelBytes(q.question_count, q.origin === 'source')
 			});
 		}
 		if (!entries.length) continue;
@@ -190,7 +198,9 @@ export async function trashGroups(db: UserDb): Promise<TrashGroup[]> {
 			trashed,
 			entries,
 			earliest: dates.length ? dates.sort()[0] : null,
-			notHere: (await db.countFromIndex('quiz_questions', 'cascade_id', c.id)) === 0
+			notHere: (await db.countFromIndex('quiz_questions', 'cascade_id', c.id)) === 0,
+			// A trashed cascade's figure already holds its levels.
+			bytes: trashed ? (c.storage_bytes ?? 0) : entries.reduce((n, e) => n + e.bytes, 0)
 		});
 	}
 	return groups.sort((a, b) => (a.earliest ?? '9').localeCompare(b.earliest ?? '9'));

@@ -11,9 +11,8 @@ import { openUserDb, type UserDb } from '$lib/local/db';
 import { getMeta, initMeta, recordOpen, writeMeta } from '$lib/local/meta';
 import * as view from '$lib/local/view';
 import type { RwTx } from '$lib/local/view';
-import { DownloadManager, ROW_BYTES, type DownloadApi, wantsHooks } from './downloads';
+import { DownloadManager, ROW_BYTES, type DownloadApi, answerRevision, holdsDefinitions, wantsDefinitions, wantsHooks } from './downloads';
 import { SyncEngine } from './engine';
-import { setKeepOffline } from './keep';
 import { policy } from './policy';
 import { FakeServer } from './testing/fake-server';
 
@@ -31,7 +30,7 @@ interface Call {
 	cascade: string;
 	quiz?: string;
 	from: number;
-	/** A cards page asked with definitions (the default, anagram_show_definitions on). */
+	/** A cards page asked with definitions (the default, show_definitions on). */
 	definitions?: boolean;
 }
 
@@ -42,6 +41,10 @@ class Dev {
 	calls: Call[] = [];
 	/** Throws for a call before it reaches the server. */
 	fail: ((c: Call) => Error | null) | null = null;
+	/** Runs to its end before a call reaches the server: what another device does in between. */
+	before: ((c: Call) => Promise<void>) | null = null;
+	/** The question_rows_for of every sync request sent, in order. */
+	asked: string[][] = [];
 	now = Date.now();
 	openHere: string | null = null;
 	openElsewhere: Set<string> | null = null;
@@ -52,31 +55,38 @@ class Dev {
 		d.db = await openUserDb(USER);
 		await initMeta(d.db, USER, 'bob');
 		const clock = () => new Date(d.now);
-		d.engine = new SyncEngine(d.db, {}, { transport: async (r) => server.sync(JSON.parse(JSON.stringify(r))), wait: async () => undefined, now: clock });
-		const guard = (c: Call) => {
+		d.engine = new SyncEngine(d.db, {}, {
+			transport: async (r) => {
+				d.asked.push([...r.question_rows_for]);
+				return server.sync(JSON.parse(JSON.stringify(r)));
+			},
+			wait: async () => undefined, now: clock
+		});
+		const guard = async (c: Call) => {
 			d.calls.push(c);
+			await d.before?.(c);
 			const e = d.fail?.(c);
 			if (e) throw e;
 		};
 		const api: DownloadApi = {
 			questions: async (cascade, quiz, from, limit) => {
-				guard({ kind: 'questions', cascade, quiz, from });
+				await guard({ kind: 'questions', cascade, quiz, from });
 				return server.questions(quiz, from, limit)!;
 			},
 			grades: async (cascade, quiz, from, limit) => {
-				guard({ kind: 'grades', cascade, quiz, from });
+				await guard({ kind: 'grades', cascade, quiz, from });
 				return server.grades(quiz, from, limit)!;
 			},
 			keys: async (cascade, from, limit) => {
-				guard({ kind: 'keys', cascade, from });
+				await guard({ kind: 'keys', cascade, from });
 				return server.keys(cascade, from, limit)!;
 			},
 			cards: async (cascade, from, limit, hooks, definitions) => {
-				guard({ kind: 'cards', cascade, from, definitions });
+				await guard({ kind: 'cards', cascade, from, definitions });
 				return server.cards(cascade, from, limit, hooks, definitions)!;
 			},
 			distribution: async (name) => {
-				guard({ kind: 'distribution', cascade: name, from: 0 });
+				await guard({ kind: 'distribution', cascade: name, from: 0 });
 				return { name, tiles: [] };
 			}
 		};
@@ -199,25 +209,27 @@ describe('the download manager', () => {
 		const b = await Dev.make(server);
 		await b.sync();
 		await b.open(C1);
-		// Between B's sync and its fetch, A finishes the attempt: the fetch names the new one.
+		// Between B's sync and its fetch, A finishes the attempt and grades as many
+		// cards of the next one: the fetch names the new attempt, and its three
+		// grades are the number B's row of the old attempt expects.
 		let once = false;
-		b.fail = (c) => {
-			if (c.kind === 'grades' && !once) {
-				once = true;
-				server.sync({
-					device_id: 'x',
-					app_version: 0,
-					cursor: server.seq,
-					question_rows_for: [],
-					ops: [3, 4, 5].map((p, i) => ({ id: crypto.randomUUID(), device_seq: 100 + i, seen_seq: server.seq, at: new Date().toISOString(), type: 'noop', p }))
-				});
-			}
-			return null;
+		b.before = async (c) => {
+			if (c.kind !== 'grades' || once) return;
+			once = true;
+			await a.grade(Q1, [3, 4, 5], 'missed');
+			await a.finish(Q1, '5');
+			await a.grade(Q1, [0, 1, 2], 'missed');
+			await a.engine.sync();
 		};
 		await b.dl.ensureCascade(C1);
-		const syncsBefore = kinds(b).filter((k) => k === 'grades').length;
-		expect(syncsBefore).toBeGreaterThanOrEqual(1);
-		expect((await b.rows(Q1)).filter((r) => r.grade === 'correct')).toHaveLength(3);
+		expect(once).toBe(true);
+		// The first fetch is discarded, the device syncs, and the second is laid on the new attempt.
+		expect(kinds(b).filter((k) => k === 'grades')).toHaveLength(2);
+		expect((await b.quizRow(Q1))!.attempt).toBe(2);
+		expect((await b.quizRow(Q1))!.pending).toBeUndefined();
+		const rows = await b.rows(Q1);
+		expect(rows.filter((r) => r.grade === 'missed')).toHaveLength(3);
+		expect(rows.filter((r) => r.grade === 'correct')).toHaveLength(0);
 	});
 
 	it('a grades fetch cut off after its first page leaves the quiz pending and is fetched again; run to the end it clears in one pass', async () => {
@@ -286,24 +298,21 @@ describe('the download manager', () => {
 		expect(await b.db.get('distributions', 'english')).toBeDefined();
 	});
 
-	it('evicts answers least recently opened first, sparing a user-kept cascade and every cascade’s keys and rows', async () => {
+	it('evicts answers least recently opened first, every cascade’s while over the limit, sparing every cascade’s keys and rows', async () => {
 		const server = new FakeServer();
 		for (const [c, q] of [[C1, Q1], [C2, Q2], [C3, Q3]]) server.create({ id: c, source_id: q, count: 4 });
 		const b = await Dev.make(server, { answerLimit: 1 });
 		const t = b.now;
 		b.now = t - 3 * DAY;
-		await b.open(C1); // the oldest, but kept by the user
+		await b.open(C1);
 		b.now = t - 2 * DAY;
 		await b.open(C2);
 		b.now = t - DAY;
 		await b.open(C3);
 		b.now = t;
-		await b.db.put('meta', [C1], 'keep_offline');
 		await b.sync();
-		// The limit (one byte) is still exceeded by the kept cascade alone: C2 and C3 lose theirs.
-		expect(await b.count('cards', C1)).toBe(4);
-		expect(await b.count('cards', C2)).toBe(0);
-		expect(await b.count('cards', C3)).toBe(0);
+		// The limit (one byte) is exceeded by any one cascade's answers: none is exempt.
+		for (const c of [C1, C2, C3]) expect(await b.count('cards', c)).toBe(0);
 		for (const c of [C1, C2, C3]) {
 			expect(await b.count('questions', c)).toBe(4);
 			expect(await b.count('quiz_questions', c)).toBe(4);
@@ -354,7 +363,7 @@ describe('the download manager', () => {
 		b.calls = [];
 		await b.sync();
 		expect(b.calls.filter((c) => c.cascade === C1)).toEqual([]);
-		expect(b.engine['transport']).toBeDefined();
+		expect(b.asked.at(-1)).toEqual([C2]);
 		// Opening it clears the mark and fetches it back whole.
 		(b.dl as unknown as { rowBudget: number }).rowBudget = 1e12;
 		await b.open(C1);
@@ -363,24 +372,34 @@ describe('the download manager', () => {
 		expect(await b.count('quiz_questions', C1)).toBe(50);
 	});
 
-	it('the budget takes automatically kept cascades only after every unkept one, and never a user-kept one', async () => {
+	it('the budget takes automatically kept cascades only after every unkept one, and then exempts none', async () => {
 		const server = new FakeServer();
 		server.create({ id: C1, source_id: Q1, count: 20 });
 		server.create({ id: C2, source_id: Q2, count: 20 });
 		server.create({ id: C3, source_id: Q3, count: 20 });
 		const b = await Dev.make(server);
-		for (const c of [C1, C2, C3]) await b.open(C1 === c ? c : c);
+		// C1 is the least recently opened, but the unkept ones go first anyway.
+		const t = b.now;
+		b.now = t - 2 * DAY;
+		await b.open(C1);
+		b.now = t;
+		for (const c of [C2, C3]) await b.open(c);
 		await b.sync();
-		await b.db.put('meta', [C3], 'keep_offline');
 		const pol = await policy(b.db, new Date(b.now));
 		pol.autoKept.add(C1);
-		pol.userKept.add(C3);
-		(b.dl as unknown as { rowBudget: number }).rowBudget = 1;
-		const r = await b.dl.dropPass(pol);
+		// A budget that holds C1 alone: both unkept cascades go, the automatic keep stays.
+		const sizes = await getMeta(b.db, 'sizes');
+		const budget = b.dl as unknown as { rowBudget: number };
+		budget.rowBudget = 20 * ROW_BYTES + sizes[C1].key_bytes;
+		await b.dl.dropPass(pol);
 		expect(await b.count('quiz_questions', C2)).toBe(0);
+		expect(await b.count('quiz_questions', C3)).toBe(0);
+		expect(await b.count('quiz_questions', C1)).toBe(20);
+		// Still over with nothing unkept left: the automatic keep goes too.
+		budget.rowBudget = 1;
+		await b.dl.dropPass(pol);
 		expect(await b.count('quiz_questions', C1)).toBe(0);
-		expect(await b.count('quiz_questions', C3)).toBe(20);
-		expect(r.overByUserKept).toBe(true);
+		expect((await getMeta(b.db, 'budget_dropped')).sort()).toEqual([C1, C2, C3]);
 	});
 
 	// PLAN.md § Downloads: "A budget drop is remembered, or it would undo itself" —
@@ -457,11 +476,16 @@ describe('the download manager', () => {
 		expect(kinds(b)).toContain('cards');
 	});
 
-	it('a Definition cascade always fetches its hooks; an Anagram one when the preference asks', () => {
-		expect(wantsHooks('definition', { anagram_show_hooks: false })).toBe(true);
-		expect(wantsHooks('anagram', { anagram_show_hooks: true })).toBe(true);
-		expect(wantsHooks('anagram', { anagram_show_hooks: false })).toBe(false);
-		expect(wantsHooks('leave_value', { anagram_show_hooks: true })).toBe(false);
+	it('a Definition cascade always fetches its hooks; an Anagram one when its setting asks', () => {
+		expect(wantsHooks({ quiz_type: 'definition', show_hooks: false })).toBe(true);
+		expect(wantsHooks({ quiz_type: 'anagram', show_hooks: true })).toBe(true);
+		expect(wantsHooks({ quiz_type: 'anagram', show_hooks: false })).toBe(false);
+		// The probability order comes with the hooks.
+		expect(wantsHooks({ quiz_type: 'anagram', show_hooks: false, show_probability: true })).toBe(true);
+		expect(wantsHooks({ quiz_type: 'leave_value', show_hooks: true })).toBe(false);
+		expect(wantsDefinitions({ quiz_type: 'anagram', show_definitions: true })).toBe(true);
+		expect(wantsDefinitions({ quiz_type: 'anagram', show_definitions: false })).toBe(false);
+		expect(wantsDefinitions({ quiz_type: 'definition', show_definitions: true })).toBe(false);
 	});
 
 	it('cards fetched with hooks before inner hooks were sent are fetched again', async () => {
@@ -480,19 +504,70 @@ describe('the download manager', () => {
 		expect((await b.db.get('cards', [C1, 0]))!.inner).toBe(true);
 	});
 
-	it('cards fetched without definitions are refetched with them once the preference asks', async () => {
+	it('cards fetched without definitions are refetched with them once the cascade’s setting asks, before it is sent', async () => {
 		const server = new FakeServer();
 		server.create({ id: C1, source_id: Q1, count: 3 });
-		const b = await Dev.make(server);
 		// Definitions are on by default: off first, so the first download has none.
-		await applyLocally(b.db, { type: 'set_preferences', anagram_show_definitions: false });
+		server.cascades.get(C1)!.settings.show_definitions = { value: false, at: '2026-01-01T00:00:00.000Z' };
+		const b = await Dev.make(server);
 		await b.open(C1);
 		await b.sync();
 		expect((await b.db.get('cards', [C1, 0]))!.definitions).toBe(false);
-		await applyLocally(b.db, { type: 'set_preferences', anagram_show_definitions: true });
+		// Still pending in the outbox: the download reads the cascade as the device sees it.
+		await applyLocally(b.db, { type: 'set_cascade_settings', cascade_id: C1, settings: { show_definitions: true } });
 		await b.dl.run();
 		expect(b.calls.some((c) => c.kind === 'cards' && c.definitions)).toBe(true);
 		expect((await b.db.get('cards', [C1, 0]))!.definitions).toBe(true);
+	});
+
+	it('cards follow the answer settings this device resolves for the cascade, a device-only scope included', async () => {
+		const server = new FakeServer();
+		server.create({ id: C1, source_id: Q1, count: 3 });
+		const b = await Dev.make(server);
+		// Off on this device for this cascade alone: the cascade's changes for all devices say nothing.
+		await b.db.put('meta', { [C1]: { show_definitions: { value: false, at: '2026-01-02T00:00:00.000Z' } } }, 'cascade_device_scope');
+		await b.open(C1);
+		await b.sync();
+		expect((await b.db.get('cards', [C1, 0]))!.definitions).toBe(false);
+		// On again for every cascade on this device, a later change: refetched with them.
+		await b.db.put('meta', { show_definitions: { value: true, at: '2026-01-03T00:00:00.000Z' } }, 'device_scope');
+		await b.dl.run();
+		expect((await b.db.get('cards', [C1, 0]))!.definitions).toBe(true);
+	});
+
+	it('cards that carry definitions are fetched again once the lexicon’s definitions are replaced, and no others', async () => {
+		const server = new FakeServer();
+		server.create({ id: C1, source_id: Q1, count: 3 });
+		server.create({ id: C2, source_id: Q2, count: 3 });
+		// C2 shows no definitions: its cards hold nothing a replacement changes.
+		server.cascades.get(C2)!.settings.show_definitions = { value: false, at: '2026-01-01T00:00:00.000Z' };
+		const b = await Dev.make(server);
+		await b.open(C1);
+		await b.open(C2);
+		await b.sync();
+		expect((await b.db.get('cards', [C1, 0]))!.rev).toBeUndefined();
+		const cards = () => b.calls.filter((c) => c.kind === 'cards').map((c) => c.cascade);
+		const before = cards().length;
+		// Nothing replaced: a pass fetches nothing again.
+		await b.dl.run();
+		expect(cards().length).toBe(before);
+		// The pull after a replacement brings both rows at the new revision.
+		for (const id of [C1, C2]) await b.db.put('cascades', { ...(await b.db.get('cascades', id))!, definitions_revision: 2 });
+		await b.dl.run();
+		expect(cards().slice(before)).toEqual([C1]);
+		expect((await b.db.get('cards', [C1, 0]))!.rev).toBe(2);
+		expect((await b.db.get('cards', [C1, 2]))!.rev).toBe(2);
+		// Held at the new revision, they are not fetched a third time.
+		await b.dl.run();
+		expect(cards().length).toBe(before + 1);
+		expect(holdsDefinitions({ quiz_type: 'definition', show_definitions: false })).toBe(true);
+		expect(holdsDefinitions({ quiz_type: 'leave_value', show_definitions: true })).toBe(false);
+		// A Leave Value cascade's cards follow its leave values' revision, never the definitions'.
+		const leave = { quiz_type: 'leave_value', show_definitions: true, definitions_revision: 7 } as const;
+		expect(answerRevision(leave)).toBe(1);
+		expect(answerRevision({ ...leave, leave_values_revision: 3 })).toBe(3);
+		expect(answerRevision({ quiz_type: 'definition', show_definitions: false, definitions_revision: 2, leave_values_revision: null })).toBe(2);
+		expect(answerRevision({ quiz_type: 'anagram', show_definitions: false, definitions_revision: 2 })).toBeNull();
 	});
 
 	it('a QuotaExceededError runs the drop pass, then eviction, and retries once; a second failure says there is no room', async () => {
@@ -512,10 +587,14 @@ describe('the download manager', () => {
 			return put(...args);
 		}) as typeof put;
 		await b.db.delete('distributions', 'english');
+		expect(await b.count('quiz_questions', C1)).toBe(3);
 		await b.dl.run();
-		// The retry succeeded after the drop pass took the older cascade.
+		// The retry succeeded after the drop pass took the older cascade: its
+		// rows are gone, and it is marked so that the pass does not fetch it back.
 		expect(await b.db.get('distributions', 'english')).toBeDefined();
 		expect(b.dl.noRoom).toBe(false);
+		expect(await b.count('quiz_questions', C1)).toBe(0);
+		expect(await getMeta(b.db, 'budget_dropped')).toEqual([C1]);
 		quota = 2;
 		await b.db.delete('distributions', 'english');
 		await expect(b.dl.run()).rejects.toThrow();
@@ -544,24 +623,5 @@ describe('the download manager', () => {
 		expect((await b.rows(l2)).every((r) => r.position !== null)).toBe(true);
 		expect((await b.quizRow(l2))!.pending).toBeUndefined();
 		void writeMeta;
-	});
-
-	it('Keep offline on a budget-dropped cascade clears the mark and fetches it whole without an open player; off lets the window drop it', async () => {
-		const server = new FakeServer();
-		server.create({ id: C1, source_id: Q1, count: 5 });
-		const b = await Dev.make(server);
-		await b.sync();
-		await b.db.put('meta', [C1], 'budget_dropped');
-		await setKeepOffline(b.db, C1, true, b.dl, new Date(b.now));
-		expect(await getMeta(b.db, 'budget_dropped')).toEqual([]);
-		expect(await b.count('quiz_questions', C1)).toBe(5);
-		expect(await b.count('cards', C1)).toBe(5);
-		// Kept: the drop pass leaves it however old its last open.
-		b.now += 30 * DAY;
-		await b.dl.run();
-		expect(await b.count('cards', C1)).toBe(5);
-		await setKeepOffline(b.db, C1, false, b.dl, new Date(b.now));
-		expect(await b.count('quiz_questions', C1)).toBe(0);
-		expect(await getMeta(b.db, 'auto_keep_optout')).toEqual([C1]);
 	});
 });

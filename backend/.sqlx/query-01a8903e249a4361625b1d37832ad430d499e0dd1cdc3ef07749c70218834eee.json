@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT attempt, shuffle_seed, last_activity_at FROM quizzes WHERE id = $1 AND cascade_id = $2 AND user_id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "quizzes",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "shuffle_seed",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "quizzes",
+            "name": "shuffle_seed"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "last_activity_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "quizzes",
+            "name": "last_activity_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "01a8903e249a4361625b1d37832ad430d499e0dd1cdc3ef07749c70218834eee"
+}

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT ($2::int8 + coalesce(sum(octet_length(entries)), 0))::int8 AS \"bytes!\"\n           FROM search_conditions WHERE spec_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a6502c98976c21e8552d33c795f83dcde420a4a2d30ca1d2dfd574e65579a03b"
+}

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { confirm, createCascade, login, newUser, press } from './support';
+import { createCascade, deviceAccounts, login, newUser, outboxCount, press } from './support';
 
 // PLAN.md § End-to-end tests → Logging out; § Authentication while offline.
 
@@ -22,7 +22,18 @@ test('logging out, online and offline, and a second account on the same browser'
 	await createCascade(page, { name: 'Alice cascade' });
 	await page.goto('/cascades');
 	await expect(page.getByText('Available offline')).toBeVisible({ timeout: 60_000 });
+	// Its row: the name, then the quiz type.
+	await expect(page.locator('li', { hasText: 'Alice cascade' }).locator('[data-quiz-type]')).toHaveText('Anagram');
 	await ready(page);
+
+	// The Account page changes the password: the current one, then the new. A wrong
+	// current one is said under its field, and nothing is changed.
+	await page.goto('/account');
+	await page.getByLabel('Current password').fill('not-the-password');
+	await page.getByLabel('New password').fill('violet-harbor-lantern-quill');
+	await page.getByRole('button', { name: 'Change password' }).click();
+	await expect(page.getByText('That password is not right.')).toBeVisible();
+	await expect(page.getByText('Your password is changed')).toHaveCount(0);
 
 	// Nothing unsent: the login page, and it stays there through an offline reload.
 	await logOut(page);
@@ -59,8 +70,10 @@ test('logging out, online and offline, and a second account on the same browser'
 	await expect(page.getByText(/^\d+ \/ \d+$/).first()).toBeVisible({ timeout: 20_000 });
 	await press(page, 'Space');
 	await press(page, 'Space');
-	// The grade and the cursor move are written once the next card shows.
+	// The screen moves before the grade and the cursor move are saved: leave
+	// only once both are in the outbox, or the navigation can drop one.
 	await expect(page.getByText(/^2 \/ \d+$/).first()).toBeVisible();
+	await expect.poll(() => outboxCount(page), { timeout: 10_000 }).toBe(2);
 	await page.goto('/account');
 	await expect(page.getByText('2 changes haven’t synced yet. They will sync the next time you log in on this device.')).toBeVisible();
 	await context.setOffline(false);
@@ -79,25 +92,16 @@ test('logging out, online and offline, and a second account on the same browser'
 		if (r.url().endsWith('/api/auth/logout')) sent.push(r.url());
 	});
 	await expect(page.getByText('Alice cascade')).toHaveCount(0);
-	await page.goto('/account');
-	await expect(page.getByText(/^alice\w+: rows and keys/)).toBeVisible();
-	await expect(page.getByText(new RegExp(`^${bob.username}: rows and keys`))).toBeVisible();
+	expect(await deviceAccounts(page)).toEqual([alice.username, bob.username].sort());
 	await page.waitForTimeout(2000);
 	expect(sent).toEqual([]);
 	// Bob's sync still succeeds.
 	await page.goto('/cascades');
 	await expect(page.getByText('Synced')).toBeVisible({ timeout: 30_000 });
-	// Removing Alice's data leaves Bob's.
-	await page.goto('/account');
-	await page.getByRole('listitem').filter({ hasText: /^alice/ }).getByRole('button', { name: "Remove this account's data from this device" }).click();
-	await confirm(page, 'Remove data');
-	await expect(page.getByText(/^alice\w+: rows and keys/)).toHaveCount(0);
-	await expect(page.getByText(new RegExp(`^${bob.username}: rows and keys`))).toBeVisible();
-	// Removing his own clears the pointer and lands on the login page.
-	await page.getByRole('listitem').filter({ hasText: new RegExp(`^${bob.username}`) }).getByRole('button', { name: "Remove this account's data from this device" }).click();
-	await confirm(page, 'Remove data');
-	await expect(page).toHaveURL(/\/login$/);
-	// Alice's unsent grades went with her data; logging in again she starts from the server.
+	// Logging out with his data removed leaves Alice's.
+	await logOut(page, true);
+	// (The log-in page shows as soon as the session is gone; the removal finishes a moment after.)
+	await expect.poll(() => deviceAccounts(page), { timeout: 15_000 }).toEqual([alice.username]);
 	await login(page, alice.username);
 	await expect(page.getByText('Alice cascade')).toBeVisible({ timeout: 30_000 });
 });

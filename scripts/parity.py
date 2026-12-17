@@ -90,7 +90,8 @@ def main() -> int:
     if leaves.exists():
         catalog.items.append(stack.CatalogItem("leaves", LEXICON, leaves))
 
-    base_url = stack.up(PROJECT, PORT, {"MAX_CASCADES_PER_USER": "1000",
+    # One cascade per search, none deleted: far past the default storage limit.
+    base_url = stack.up(PROJECT, PORT, {"MAX_STORAGE_BYTES_PER_USER": "100000000000",
                                          "SEARCH_RATE_PER_MINUTE": "1000",
                                          "DOWNLOAD_RATE_PER_MINUTE": "10000",
                                          "ADMIN_UPLOAD_RATE_PER_MINUTE": "100"})
@@ -111,7 +112,7 @@ def main() -> int:
             "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "name": f"parity {s['name']}", "lexicon": LEXICON, "quiz_type": "definition",
             "clear_threshold": 80, "segment_size": 0, "progression": "ladder",
-            "require_alphabetical": False, "answer_mode": "flashcard", "filters": s["filters"],
+            "filters": s["filters"],
         }
         t0 = time.monotonic()
         status, created = http.json("POST", "/api/cascades", body)
@@ -130,7 +131,13 @@ def main() -> int:
         expected = read_export(LICENSED / "zyzzyva" / f"{s['name']}.txt")
         extra = sorted(set(got) - set(expected))
         lacking = sorted(set(expected) - set(got))
-        known = deviations.get(s["name"])
+        # A recorded deviation names its words: {"why": …, "only_in_acrodont":
+        # […], "only_in_zyzzyva": […]}. Any other difference on the same
+        # search is still a failure.
+        entry = deviations.get(s["name"])
+        known = (isinstance(entry, dict)
+                 and sorted(entry.get("only_in_acrodont", [])) == extra
+                 and sorted(entry.get("only_in_zyzzyva", [])) == lacking)
         ok = not extra and not lacking
         verdict = "ok" if ok else ("known deviation" if known else "DIFF")
         print(f"{verdict:>15} {s['name']}: {len(got)} words, search {elapsed_ms:.0f} ms"

@@ -1,8 +1,6 @@
 <script lang="ts">
 	// The cascade builder (PLAN.md § Creating a cascade), laid out like
 	// Zyzzyva's Search tab. Needs a connection: searching runs on the server.
-	import InfoTip from '$lib/components/InfoTip.svelte';
-	import { INFO } from '$lib/settings-info';
 	import { confirmAction } from '$lib/confirm.svelte';
 	import CreatingCascade from '$lib/components/CreatingCascade.svelte';
 	import { onDestroy, onMount } from 'svelte';
@@ -13,12 +11,11 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import FilterGroup from '$lib/components/builder/FilterGroup.svelte';
-	import QuizOptionsForm from '$lib/components/QuizOptionsForm.svelte';
 	import TileText from '$lib/components/TileText.svelte';
 	import { api, ApiError } from '$lib/api';
 	import { session } from '$lib/auth/session.svelte';
 	import { loadDistribution, loadLexicons } from '$lib/catalog';
-	import { sendWithRetry } from '$lib/builder/create';
+	import { isRetriable, sendWithRetry } from '$lib/builder/create';
 	import {
 		changeLexicon,
 		changeQuizType,
@@ -34,6 +31,7 @@
 	import {
 		QUIZ_TYPES,
 		QUIZ_TYPE_LABELS,
+		freeName,
 		parseTree,
 		summaryName,
 		type CeilingContext,
@@ -42,28 +40,34 @@
 	} from '$lib/filters';
 	import { storeCreated, type Created } from '$lib/local/created';
 	import { getMeta } from '$lib/local/meta';
-	import { preferencesView } from '$lib/local/preferences';
-	import { allCascades, cascadeWarning } from '$lib/cascades/summary';
+	import { presetList, rememberPreset, startingPreset, startingSettings, type Preset } from '$lib/settings/presets';
+	import { DEFAULT_STORAGE_LIMIT, formatBytes } from '$lib/cascades/storage';
+	import { takeHandoff } from '$lib/search/state.svelte';
 	import { userDb } from '$lib/local/open';
-	import { DEFAULT_OPTIONS, clampPrefill, type QuizOptions } from '$lib/options';
 	import { PREVIEW_MANUAL_ENTRIES } from '$lib/sync/config';
 	import type { Distribution } from '$lib/tiles';
 
-	const cap = $derived(session.me?.max_quiz_questions ?? 130_000);
+	const cap = $derived(session.me?.max_quiz_questions ?? 300_000);
 
 	let quizType = $state<QuizType>('anagram');
 	let lexicons = $state<LexiconInfo[]>([]);
 	let lexicon = $state('');
 	let dist = $state<Distribution | null>(null);
 	let root = $state<GroupState>(newGroup('and', [newRow('length', 'anagram', null)]));
-	let threshold = $state(80);
-	/** Flashcard or typed: the cascade's own, prefilled from the account default. */
-	let answerMode = $state<'flashcard' | 'typed'>('flashcard');
-	let cascadeCount = $state(0);
-	let options = $state<QuizOptions>({ ...DEFAULT_OPTIONS });
+	/** The account's storage and its limit, as the server last reported them (PLAN.md § Storage limit). */
+	let used = $state(0);
+	let limit = $state(DEFAULT_STORAGE_LIMIT);
 	let name = $state('');
 	let nameEdited = $state(false);
+	/** The presets the new cascade can start from (Defaults first), and the one chosen. */
+	let presets = $state<Preset[]>([]);
+	let presetId = $state('defaults');
+	/** The names of the account's cascades on this device, the Trash included: a new one needs its own. */
+	let takenNames = $state<Set<string>>(new Set());
+	let nameTaken = $derived(takenNames.has(name));
 	let preview = $state<PreviewState | null>(null);
+	/** The new cascade would not fit: the server would refuse it, so the button says so first. */
+	let wontFit = $derived(used >= limit || (preview?.storageBytes != null && used + preview.storageBytes > limit));
 	let creating = $state(false);
 	/** What the creation is doing, for the screen shown over the builder. */
 	let createStage = $state<'server' | 'device'>('server');
@@ -112,24 +116,25 @@
 
 	onMount(async () => {
 		if (session.userId) {
-			// The threshold and options are prefilled from the preferences view, the
-			// segment size clamped to the cap in `meta` (§ Creating a cascade, § Quiz options).
 			const db = await userDb(session.userId, session.username);
-			const p = await preferencesView(db);
-			const metaCap = (await getMeta(db, 'server')).max_quiz_questions;
-			threshold = p.default_clear_threshold;
-			answerMode = p.anagram_answer_mode;
-			options = {
-				segment_size: clampPrefill(p.default_segment_size, metaCap),
-				progression: p.default_progression,
-				require_alphabetical: p.default_require_alphabetical
-			};
-			cascadeCount = (await allCascades(db)).length;
+			const server = await getMeta(db, 'server');
+			used = server.storage_bytes ?? 0;
+			limit = server.max_storage_bytes ?? DEFAULT_STORAGE_LIMIT;
+			takenNames = new Set((await db.getAll('cascades')).map((c) => c.name));
+			presets = await presetList(db);
+			presetId = (await startingPreset(db, presets)).id;
 		}
-		options.segment_size = clampPrefill(options.segment_size, cap);
 		try {
 			lexicons = await loadLexicons();
 			lexicon = lexicons[0]?.name ?? '';
+			// New cascade from this search (PLAN.md § Search page): its lexicon and
+			// filters, under Definition, the quiz type whose questions are words.
+			const handed = takeHandoff();
+			if (handed) {
+				quizType = lastType = 'definition';
+				if (lexicons.some((l) => l.name === handed.lexicon)) lexicon = handed.lexicon;
+				root = handed.root;
+			}
 		} catch {
 			loadError = 'Could not load the lexicons. Creating a cascade needs a connection.';
 		}
@@ -158,7 +163,8 @@
 	}
 
 	$effect(() => {
-		if (!nameEdited && lexicon) name = summaryName(lexicon, wire.tree);
+		// The suggested name is one the account does not have yet, numbered if it must be.
+		if (!nameEdited && lexicon) name = freeName(summaryName(lexicon, wire.tree), takenNames);
 	});
 
 	$effect(() => {
@@ -174,7 +180,11 @@
 		createProgress = 0;
 		createCount = null;
 		// This device's id for the account, from the per-user `meta` store.
-		const { device_id } = await getMeta(await userDb(session.userId, session.username), 'device');
+		const db = await userDb(session.userId, session.username);
+		const { device_id } = await getMeta(db, 'device');
+		// The preset chosen gives the new cascade its rules and its starting
+		// settings on every device; Defaults, the defaults (§ Settings → Presets).
+		const preset = presets.find((p) => p.id === presetId) ?? (await presetList(db))[0];
 		// Minted once per press and reused for every retry of it.
 		const body = {
 			id: crypto.randomUUID(),
@@ -184,11 +194,10 @@
 			name,
 			lexicon,
 			quiz_type: quizType,
-			clear_threshold: threshold,
-			segment_size: options.segment_size,
-			progression: options.progression,
-			require_alphabetical: options.require_alphabetical,
-			answer_mode: answerMode,
+			clear_threshold: preset.clear_threshold,
+			segment_size: preset.segment_size,
+			progression: preset.progression,
+			settings: startingSettings(preset),
 			filters: wire.tree
 		};
 		try {
@@ -196,18 +205,28 @@
 			// Into the base at once: a cascade starts downloading the moment it is created.
 			createCount = Number(created.source_quiz.question_count);
 			createStage = 'device';
-			await storeCreated(await userDb(session.userId, session.username), created, new Date(), (f) => (createProgress = f));
+			await storeCreated(db, created, new Date(), (f) => (createProgress = f));
+			await rememberPreset(db, preset.id);
 			await goto(`/cascades/${body.id}`);
 		} catch (e) {
-			if (e instanceof ApiError && e.code === 'cascade_limit') {
-				const b = e.body as { limit: number };
-				createError = `You have reached the limit of ${b.limit} cascades. Empty the Trash to make room.`;
+			if (e instanceof ApiError && e.code === 'storage_limit') {
+				const b = e.body as { used: number; limit: number; needed: number };
+				used = b.used;
+				limit = b.limit;
+				// Refused before the search ran (the account is already full), the server knows no size to name.
+				createError =
+					b.needed > 0
+						? `This cascade needs about ${formatBytes(b.needed)}, and ${formatBytes(Math.max(0, b.limit - b.used))} of your ${formatBytes(b.limit)} is free. Empty the Trash or delete cascades to make room.`
+						: `Your storage is full: ${formatBytes(b.used)} of ${formatBytes(b.limit)} is used. Empty the Trash or delete cascades to make room.`;
 			} else if (e instanceof ApiError && e.code === 'empty') createError = 'The search matched nothing.';
 			else if (e instanceof ApiError && e.code === 'over_cap')
 				createError = `The search matched ${(e.body as { count: number }).count.toLocaleString()} questions, more than ${cap.toLocaleString()}. Narrow it.`;
 			else if (e instanceof ApiError && e.status === 400)
 				createError = e.fieldErrors.length ? e.fieldErrors.map((f) => f.message).join(' ') : 'Fix the rows marked in red.';
-			else createError = 'The cascade could not be created. Check your connection.';
+			else if (e instanceof ApiError && e.code === 'search_too_broad') createError = 'This search is too broad to finish in time. Narrow it.';
+			else if (isRetriable(e)) createError = 'The cascade could not be created. Check your connection.';
+			// The server refused it, or this device could not store it: not the connection.
+			else createError = 'The cascade could not be created. Try again.';
 		} finally {
 			creating = false;
 			busy = false;
@@ -235,9 +254,9 @@
 					action: 'Replace'
 				});
 				if (ok) await save(true, id);
-			} else if (e instanceof ApiError && e.code === 'saved_search_limit') {
-				const b = e.body as { limit: number; count: number };
-				saveMessage = `You have ${b.count} of ${b.limit} saved searches, the most you can keep. Delete one first.`;
+			} else if (e instanceof ApiError && e.code === 'storage_limit') {
+				const b = e.body as { used: number; limit: number; needed: number };
+				saveMessage = `This search needs about ${formatBytes(b.needed)} of storage, and ${formatBytes(Math.max(0, b.limit - b.used))} is free. Make room by emptying the Trash or deleting cascades or saved searches.`;
 			} else if (e instanceof ApiError && e.status === 400) {
 				saveMessage = (e.body as { errors?: { message: string }[] })?.errors?.map((x) => x.message).join(' ') ?? 'Invalid.';
 			} else saveMessage = 'The search could not be saved.';
@@ -286,35 +305,43 @@
 <main class="mx-auto grid max-w-5xl gap-4 p-4 md:p-6">
 	<header class="flex items-center justify-between">
 		<h1 class="text-2xl font-semibold">New cascade</h1>
-		<Button href="/cascades" variant="outline">Cancel</Button>
+		<Button href="/" variant="outline">Cancel</Button>
 	</header>
 	{#if loadError}<p class="text-sm text-destructive">{loadError}</p>{/if}
 
 	<Card.Root>
 		<Card.Content class="grid gap-4 pt-6">
-			<div class="flex flex-wrap gap-6">
-				<fieldset class="grid gap-1">
-					<legend class="text-sm font-medium">Quiz type</legend>
-					<div class="flex gap-3">
-						{#each QUIZ_TYPES as q (q)}
-							<label class="flex items-center gap-1 text-sm">
-								<input type="radio" name="quiz_type" checked={quizType === q} onchange={() => setQuizType(q)} />
-								{QUIZ_TYPE_LABELS[q]}
-							</label>
-						{/each}
-					</div>
-				</fieldset>
-				<div class="grid gap-1">
-					<Label for="lexicon">Lexicon</Label>
-					<select id="lexicon" class="h-9 rounded-md border bg-transparent px-2 text-sm" bind:value={lexicon}>
-						{#each lexicons as l (l.name)}
-							{@const disabled = quizType === 'leave_value' && l.leave_count === null}
-							<option value={l.name} {disabled} title={disabled ? `${l.name} has no leave values` : ''}>
-								{l.name}
-							</option>
-						{/each}
-					</select>
+			<!-- Quiz type as a segmented control, like the filters' AND / OR, and the lexicon
+			     under it: labels in a column of their own on a wide screen, above on a phone,
+			     where both controls take the full width. The segments are real radio inputs,
+			     so the arrow keys move between them. -->
+			<div class="grid gap-x-4 gap-y-2 sm:grid-cols-[auto_1fr] sm:items-center">
+				<span id="quiz-type-label" class="text-sm font-medium">Quiz type</span>
+				<div
+					class="grid grid-cols-3 overflow-hidden rounded-md border text-sm sm:inline-grid sm:w-fit"
+					role="radiogroup"
+					aria-labelledby="quiz-type-label"
+				>
+					{#each QUIZ_TYPES as q, i (q)}
+						<label
+							class="flex h-9 cursor-pointer items-center justify-center px-2 text-center whitespace-nowrap select-none hover:bg-muted has-checked:bg-primary has-checked:text-primary-foreground has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset sm:px-4 {i
+								? 'border-l'
+								: ''}"
+						>
+							<input class="sr-only" type="radio" name="quiz_type" checked={quizType === q} onchange={() => setQuizType(q)} />
+							{QUIZ_TYPE_LABELS[q]}
+						</label>
+					{/each}
 				</div>
+				<Label for="lexicon" class="max-sm:pt-2">Lexicon</Label>
+				<select id="lexicon" class="h-9 w-full rounded-md border bg-transparent px-2 text-sm sm:w-60" bind:value={lexicon}>
+					{#each lexicons as l (l.name)}
+						{@const disabled = quizType === 'leave_value' && l.leave_count === null}
+						<option value={l.name} {disabled} title={disabled ? `${l.name} has no leave values` : ''}>
+							{l.name}
+						</option>
+					{/each}
+				</select>
 			</div>
 
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -380,47 +407,37 @@
 
 	<Card.Root>
 		<Card.Content class="grid gap-4 pt-6">
-			<div class="grid max-w-xs gap-1">
-				<div class="flex items-center gap-1.5">
-					<Label for="threshold">Clear threshold (%)</Label>
-					<InfoTip text={INFO.clear_threshold} />
-				</div>
-				<Input id="threshold" type="number" min="1" max="100" bind:value={threshold} />
-				<p class="text-xs text-muted-foreground">Score at least this much on a quiz to clear it.</p>
-			</div>
-			{#if quizType === 'anagram'}
-				<div class="grid max-w-xs gap-1">
-					<div class="flex items-center gap-1.5">
-						<Label for="answer-mode">Answer mode</Label>
-						<InfoTip text={INFO.answer_mode} />
-					</div>
-					<select id="answer-mode" class="rounded border bg-background px-2 py-1" bind:value={answerMode}>
-						<option value="flashcard">Flashcard</option>
-						<option value="typed">Typed</option>
-					</select>
-				</div>
-			{/if}
-			<QuizOptionsForm
-				bind:options
-				questionCount={preview?.count ?? null}
-				maxQuizQuestions={cap}
-				showAlphabetical={quizType === 'anagram'}
-			/>
 			<div class="grid gap-1">
 				<Label for="name">Cascade name</Label>
-				<Input id="name" bind:value={name} maxlength={200} oninput={() => (nameEdited = true)} />
+				<Input id="name" bind:value={name} maxlength={200} oninput={() => (nameEdited = true)} aria-invalid={nameTaken} />
+				{#if nameTaken}
+					<p class="text-sm text-destructive">
+						You already have a cascade named “{name}”. Each cascade needs its own name, the Trash included.
+					</p>
+				{/if}
 			</div>
+			<div class="grid gap-1">
+				<Label for="preset">Settings</Label>
+				<select id="preset" class="w-72 max-w-full rounded-md border bg-background px-2 py-1 text-sm" bind:value={presetId} data-preset-select>
+					{#each presets as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+				</select>
+			</div>
+			<p class="text-sm text-muted-foreground" data-settings-note>
+				The cascade starts with the preset’s settings and rules, or the defaults. You can change its settings, such as its clear
+				threshold, answer mode and segments, in its Settings once it is created.
+			</p>
 			{#if createError}<p class="text-sm text-destructive">{createError}</p>{/if}
-			{#if cascadeCount >= session.cascadeLimit}
-				<p class="text-sm">You have {cascadeCount} of {session.cascadeLimit} cascades. <a class="underline" href="/trash">Empty the Trash</a> to make room.</p>
-			{:else if cascadeCount >= cascadeWarning(session.cascadeLimit)}
-				<p class="text-sm text-muted-foreground">{cascadeCount} of {session.cascadeLimit} cascades used.</p>
-			{/if}
+			<!-- What the new cascade will hold, against what is free: an estimate, labelled as one; the server decides. -->
+			<p class="text-sm {wontFit ? 'text-destructive' : 'text-muted-foreground'}" data-storage-estimate>
+				{#if preview?.storageBytes != null && !preview.overCap}This cascade will use about {formatBytes(preview.storageBytes)}.{/if}
+				{formatBytes(used)} of {formatBytes(limit)} used.
+				{#if wontFit}It won’t fit: <a class="underline" href="/#trash">empty the Trash</a> or delete cascades to make room.{/if}
+			</p>
 			<div>
 				<Button
 					type="button"
 					onclick={create}
-					disabled={creating || cascadeCount >= session.cascadeLimit || !lexicon || !dist || wire.errors.size > 0 || !name.trim() || threshold < 1 || threshold > 100}
+					disabled={creating || wontFit || !lexicon || !dist || wire.errors.size > 0 || !name.trim() || nameTaken}
 				>
 					{busy ? 'the server is busy' : creating ? 'Creating…' : 'Create Cascade'}
 				</Button>

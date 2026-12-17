@@ -1,8 +1,8 @@
 //! `POST /api/sync` (PLAN.md § Offline and Sync → The sync cycle, § API →
 //! Cascades and sync): a push, then a pull, in one request.
 
+pub mod notify;
 pub mod ops;
-pub mod prefs;
 pub mod pull;
 pub mod routes;
 
@@ -51,6 +51,11 @@ pub struct Effects {
     pub outcome: Option<String>,
     pub new_quiz_question_count: Option<i32>,
     pub new_quiz_questions_hash: Option<u64>,
+    /// A grade's cascade and the grade's (clamped) time: all a grade changes
+    /// on its cascade's row is the activity time and the sequence, so the
+    /// batch writes the row once for its grades (`ops::touch_cascades`)
+    /// where each grade used to write it.
+    pub touch: Option<(Uuid, DateTime<Utc>)>,
 }
 
 /// An operation as sent, with the fields every operation carries.
@@ -64,7 +69,7 @@ pub struct IncomingOp {
     pub body: Value,
 }
 
-pub const OP_TYPES: [&str; 14] = [
+pub const OP_TYPES: [&str; 12] = [
     "grade",
     "move_cursor",
     "finish",
@@ -75,10 +80,8 @@ pub const OP_TYPES: [&str; 14] = [
     "restore_cascade",
     "purge_quiz",
     "purge_cascade",
-    "set_preferences",
-    "set_bindings",
     "set_cascade_options",
-    "set_quiz_options",
+    "set_cascade_settings",
 ];
 
 /// Whether a database error is transient: the whole request is answered

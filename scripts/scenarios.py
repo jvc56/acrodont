@@ -19,6 +19,24 @@ from typing import Callable, Dict, List, Optional
 
 import stack
 
+_MASK = (1 << 64) - 1
+
+
+def shuffle(idx: List[int], seed: int) -> List[int]:
+    """PLAN.md § Deterministic shuffles: SplitMix64 and Fisher–Yates, as in
+    contract-fixtures/tools/reference.py. The indexes in position order."""
+    v = sorted(idx)
+    state = seed & _MASK
+    for i in range(len(v) - 1, 0, -1):
+        state = (state + 0x9E3779B97F4A7C15) & _MASK
+        z = state
+        z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & _MASK
+        z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & _MASK
+        z ^= z >> 31
+        j = z % (i + 1)
+        v[i], v[j] = v[j], v[i]
+    return v
+
 # The scenarios run on the stack's lexicon: CSW24 from the licensed catalog
 # when it is there, else the fixture catalog's EN-FIX (154 words). Each is a
 # length range capped by Probability Order, so its size is the same small one
@@ -79,13 +97,13 @@ class Seeder:
 
     def quiz(self, quiz: str) -> dict:
         attempt, seed = self.sql(f"SELECT attempt, shuffle_seed FROM quizzes WHERE id = '{quiz}'")[0]
-        positions = [int(r[0]) for r in self.sql(
-            f"SELECT question_idx FROM quiz_questions WHERE quiz_id = '{quiz}' ORDER BY position")]
+        # Positions are never stored: the attempt's order is its questions
+        # shuffled with its seed, as every device and the server compute it.
+        members = [int(r[0]) for r in self.sql(
+            f"SELECT question_idx FROM quiz_questions WHERE quiz_id = '{quiz}' ORDER BY question_idx")]
+        positions = shuffle(members, int(seed) % 2 ** 64)
         # Seeds travel as unsigned decimal text; Postgres stores them signed.
         return {"attempt": int(attempt), "seed": str(int(seed) % 2 ** 64), "positions": positions}
-
-    def cascade_count(self) -> int:
-        return int(self.sql(f"SELECT count(*) FROM cascades WHERE user_id = '{self.http.user_id}'")[0][0])
 
     # -- writing ---------------------------------------------------------------
 
@@ -127,7 +145,9 @@ class Seeder:
             "id": str(uuid.uuid4()), "source_quiz_id": str(uuid.uuid4()), "device_id": self.device_id,
             "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
             "name": name, "lexicon": lexicon or self.lexicon, "quiz_type": quiz_type, "clear_threshold": 80,
-            "segment_size": segment_size, "progression": "ladder", "require_alphabetical": False, "answer_mode": answer_mode,
+            "segment_size": segment_size, "progression": "ladder",
+            # A typed cascade starts with the answer mode a preset would give it.
+            **({"settings": {"answer_mode": "typed"}} if answer_mode == "typed" else {}),
             "filters": filters,
         })
         if status != 201:
@@ -213,19 +233,56 @@ def trash(s: Seeder) -> None:
     s.sync([s.op("trash_cascade", cascade_id=c)])
 
 
+# The searches `limits` fills an account with, broadest first.
+FILLER_SEARCHES = [length(2, 15), length(2, 8), length(7, 8), length(2, 6), length(6, 6), length(5, 5),
+                   length(4, 4), length(3, 3), length(2, 2), small(2, 2, 3)]
+# At most this many fillers a run: a 10 MB account on the 154-word fixture
+# catalog would need hundreds.
+MAX_FILLERS = 60
+
+
 def limits(s: Seeder) -> None:
-    """The cascade-limit warning: 90% of MAX_CASCADES_PER_USER."""
+    """The storage warning: cascades until the account holds 90% (and under
+    100%) of its storage limit (STORAGE_LIMIT_PLAN.md § S6).
+
+    Each filler is the broadest search whose cascade, by the preview's
+    `storage_bytes`, still fits under the limit. On CSW24 a handful fill the
+    default 10 MB. The fixture catalog's cascades are a few KB, so
+    there run it on a stack with a lowered limit:
+    `./scripts/dev.py --fixtures --env MAX_STORAGE_BYTES_PER_USER=100000 --scenario limits`.
+    """
     status, me = s.http.json("GET", "/api/auth/me")
-    limit = int(me.get("max_cascades_per_user", 20)) if status == 200 else 20
-    target = -(-limit * 9 // 10)
-    n = s.cascade_count()
+    if status != 200:
+        raise RuntimeError(f"/api/auth/me answered {status}: {me}")
+    limit = int(me["max_storage_bytes"])
+    target = limit * 9 // 10
+    sizes = []
+    for filters in FILLER_SEARCHES:
+        st, preview = s.http.json("POST", "/api/search/preview",
+                                  {"lexicon": s.lexicon, "quiz_type": "anagram", "filters": filters})
+        if st == 200 and preview["count"] > 0 and not preview["over_cap"]:
+            sizes.append((int(preview["storage_bytes"]), filters))
+    sizes.sort(key=lambda x: -x[0])
     i = 1
-    while n < target:
+    made = 0
+    while made < MAX_FILLERS:
+        status, me = s.http.json("GET", "/api/auth/me")
+        used = int(me["storage_bytes"])
+        if used >= target:
+            stack.log(f"scenario limits: {used:,} of {limit:,} bytes used")
+            return
+        fitting = [(n, f) for n, f in sizes if used + n <= limit]
+        if not fitting:
+            break
         name = f"Filler {i}"
-        if not s.cascade_named(name):
-            s.create(name, small(2, 2, 10))
-            n += 1
         i += 1
+        if s.cascade_named(name):
+            continue
+        s.create(name, fitting[0][1])
+        made += 1
+    status, me = s.http.json("GET", "/api/auth/me")
+    stack.log(f"scenario limits: stopped at {int(me['storage_bytes']):,} of {limit:,} bytes; for the warning, "
+              "lower the limit: --env MAX_STORAGE_BYTES_PER_USER=100000")
 
 
 def big(s: Seeder) -> None:
@@ -237,7 +294,7 @@ def big(s: Seeder) -> None:
     if s.cascade_named(name):
         return
     status, me = s.http.json("GET", "/api/auth/me")
-    cap = int(me.get("max_quiz_questions", 130000))
+    cap = int(me.get("max_quiz_questions", 300000))
     for lo, hi in ((7, 9), (7, 8), (7, 7)):
         st, preview = s.http.json("POST", "/api/search/preview",
                                   {"lexicon": s.real_lexicon, "quiz_type": "anagram", "filters": length(lo, hi)})
@@ -261,11 +318,11 @@ def saved_searches(s: Seeder) -> None:
 
 SCENARIOS: Dict[str, Scenario] = {s.name: s for s in [
     Scenario("studying", "a cascade part way down its ladder: Level 1 finished with misses, Level 2 half graded", studying),
-    Scenario("finished", "a cascade whose Source quiz finished with no misses (the completion screen)", finished),
+    Scenario("finished", "a cascade whose Source quiz finished with no misses, on the server (it opens on its next pass)", finished),
     Scenario("segments", "a cascade in segments of five, the first finished with a miss, the second started", segments),
-    Scenario("typed", "typed answers on (a preference, for every Anagram cascade) and a cascade to try them", typed),
+    Scenario("typed", "an Anagram cascade whose answer mode is typed", typed),
     Scenario("trash", "a cascade in the Trash", trash),
-    Scenario("limits", "cascades up to the limit warning (90% of MAX_CASCADES_PER_USER)", limits),
+    Scenario("limits", "cascades up to the storage warning (90% of MAX_STORAGE_BYTES_PER_USER; on the fixture catalog with --env MAX_STORAGE_BYTES_PER_USER=100000)", limits),
     Scenario("big", "one cascade near MAX_QUIZ_QUESTIONS from the licensed catalog (CSW24 by default)", big),
     Scenario("saved-searches", "three saved searches in the builder's Load dialog", saved_searches),
 ]}

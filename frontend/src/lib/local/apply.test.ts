@@ -13,11 +13,10 @@ import rules from '../../../../contract-fixtures/cascade/rules.json';
 import { questionsHash, shuffle } from '$lib/cascade/order';
 import { nextBoundary, Rejected, runIndicator, runIndicatorText, type Progression, type QuizState } from '$lib/cascade/rules';
 import { userDbName } from './accounts';
-import { applyLocally, APPLY_STORES, type NewOp } from './apply';
-import { MIGRATIONS, openUserDb, USER_DB_VERSION, type UserDb } from './db';
+import { applyLocally, applyOrRefuse, APPLY_STORES, CHANGE_REFUSED, optsOf, type NewOp } from './apply';
+import { openUserDb, upgradeFrom, USER_DB_VERSION, type UserDb } from './db';
 import { getMeta, initMeta } from './meta';
-import { defaultPreferences, layPreferences, preferencesView } from './preferences';
-import type { CascadeRow, QuestionRow, QuizRow } from './rows';
+import { CASCADE_SETTING_DEFAULTS, type CascadeRow, type QuestionRow, type QuizRow } from './rows';
 import * as view from './view';
 import type { RwTx } from './view';
 
@@ -41,7 +40,6 @@ interface Setup {
 	threshold?: number;
 	segment_size?: number;
 	progression?: Progression;
-	require_alphabetical?: boolean;
 	seed: bigint;
 }
 
@@ -50,14 +48,14 @@ async function seed(db: UserDb, s: Setup) {
 	const t = '2026-01-01T00:00:00.000Z';
 	const opts = {
 		segment_size: s.segment_size ?? 0,
-		progression: s.progression ?? ('ladder' as Progression),
-		require_alphabetical: s.require_alphabetical ?? false
+		progression: s.progression ?? ('ladder' as Progression)
 	};
 	const c: CascadeRow = {
 		id: s.cascade_id,
 		name: 'test',
 		quiz_type: 'anagram',
-		answer_mode: 'flashcard',
+		settings: { leave_value_decimals: 1 },
+		storage_bytes: 0,
 		lexicon: 'EN-FIX',
 		letter_distribution: 'english',
 		clear_threshold: s.threshold ?? 80,
@@ -87,10 +85,6 @@ async function seed(db: UserDb, s: Setup) {
 		origin_segment_end: null,
 		status: 'active',
 		segment_chain: false,
-		...opts,
-		options_changed_at: t,
-		options_seq: 1,
-		options_device_id: 'd',
 		attempt: 1,
 		shuffle_seed: s.seed.toString(),
 		questions_hash: questionsHash(idx).toString(),
@@ -126,7 +120,6 @@ function quizState(q: QuizRow): QuizState {
 		level: q.level,
 		origin: q.origin,
 		segment_chain: q.segment_chain,
-		opts: { segment_size: q.segment_size, progression: q.progression, require_alphabetical: q.require_alphabetical },
 		attempt: q.attempt,
 		seed: BigInt(q.shuffle_seed),
 		question_count: q.question_count,
@@ -144,7 +137,8 @@ async function snapshot(db: UserDb, cascadeId: string, completions: number) {
 	for (const q of (await view.quizzesOf(tx, cascadeId)).sort((a, b) => (a.id < b.id ? -1 : 1))) {
 		const rows = await view.questionsOf(tx, q.id);
 		const s = quizState(q);
-		const ri = s.active ? runIndicator(s) : null;
+		const o = optsOf(c!);
+		const ri = s.active ? runIndicator(o, s) : null;
 		const questions = rows.map((r) => r.question_idx);
 		// Invariants: counters match grades; positions come from the seed.
 		expect(q.correct_count).toBe(rows.filter((r) => r.grade === 'correct').length);
@@ -160,9 +154,6 @@ async function snapshot(db: UserDb, cascadeId: string, completions: number) {
 			origin_attempt: q.origin_attempt,
 			origin_segment_end: q.origin_segment_end,
 			segment_chain: q.segment_chain,
-			segment_size: q.segment_size,
-			progression: q.progression,
-			require_alphabetical: q.require_alphabetical,
 			attempt: q.attempt,
 			shuffle_seed: q.shuffle_seed,
 			question_count: q.question_count,
@@ -172,7 +163,7 @@ async function snapshot(db: UserDb, cascadeId: string, completions: number) {
 			missed: q.missed_count,
 			cursor: q.cursor,
 			run_start: q.run_start,
-			next_boundary: s.active ? nextBoundary(s) : null,
+			next_boundary: s.active ? nextBoundary(o, s) : null,
 			run_indicator: ri ? runIndicatorText(ri) : null
 		});
 	}
@@ -186,8 +177,7 @@ async function snapshot(db: UserDb, cascadeId: string, completions: number) {
 				trashed: c.trashed_at !== null,
 				purged: false,
 				segment_size: c.segment_size,
-				progression: c.progression,
-				require_alphabetical: c.require_alphabetical
+				progression: c.progression
 			}
 		: null;
 	return { cascade, quizzes };
@@ -216,7 +206,6 @@ describe('applyLocally against the rule vectors', () => {
 				threshold: s.clear_threshold as number,
 				segment_size: s.segment_size as number,
 				progression: s.progression as Progression,
-				require_alphabetical: s.require_alphabetical as boolean,
 				seed: BigInt(s.source_seed as string)
 			});
 			let completions = 0;
@@ -400,23 +389,51 @@ describe('the per-user database', () => {
 			// The fixture: the schema as of version v, holding an outbox and an overlay.
 			const old = await openDB(name, v, {
 				upgrade(db, oldVersion, _newVersion, tx) {
-					for (let i = oldVersion; i < v; i++) MIGRATIONS[i](db as never, tx as never);
+					void upgradeFrom(db as never, tx as never, oldVersion, v);
 				}
 			});
 			const q = { id: 'q1', cascade_id: 'c1', status: 'active' } as unknown as QuizRow;
 			const row = { quiz_id: 'q1', question_idx: 3, cascade_id: 'c1', position: 0, grade: 'missed', graded_at: 't', seq: 0 };
 			const op = { id: 'o', device_seq: 7, seen_seq: 0, at: 't', type: 'grade', quiz_id: 'q1', question_idx: 3 };
 			const entry = { device_seq: 7, cascade_id: 'c1', op };
+			const c = { id: 'c1', name: 'x', clear_threshold: 60 } as unknown as CascadeRow;
 			await old.put('overlay_quizzes', q);
 			await old.put('overlay_quiz_questions', row as QuestionRow);
 			await old.put('outbox', entry);
+			await old.put('cascades', c);
+			// Before version 3, a change to the account's preferences could be waiting to be sent.
+			if (v < 3) {
+				const prefs = { id: 'p', device_seq: 8, seen_seq: 0, at: 't', type: 'set_preferences', leave_value_decimals: 2 };
+				await old.put('outbox', { device_seq: 8, op: prefs } as never);
+			}
+			// Before version 4, settings were set in places: a cascade's own went with its options.
+			if (v < 4) {
+				const own = { id: 's', device_seq: 9, seen_seq: 0, at: 't', type: 'set_cascade_options', cascade_id: 'c1', settings: { show_hooks: false } };
+				await old.put('outbox', { device_seq: 9, cascade_id: 'c1', op: own } as never);
+				const both = { id: 'b', device_seq: 10, seen_seq: 0, at: 't', type: 'set_cascade_options', cascade_id: 'c1', segment_size: 5, settings: {} };
+				await old.put('outbox', { device_seq: 10, cascade_id: 'c1', op: both } as never);
+				await old.put('meta', { show_hooks: true }, 'device_settings');
+				await old.put('meta', { values: {}, pending: {} }, 'shared_device');
+			}
 			old.close();
 			const db = await openUserDb(USER);
 			expect(db.version).toBe(USER_DB_VERSION);
 			expect(await db.get('overlay_quizzes', 'q1')).toEqual(q);
 			expect(await db.get('overlay_quiz_questions', ['q1', 3])).toEqual(row);
+			// Version 3 drops the account's preferences and gives each cascade its settings at their defaults.
+			expect(db.objectStoreNames.contains('preferences' as never)).toBe(false);
+			// Version 4 starts every cascade's settings over; its next pull brings the server's.
+			expect(await db.get('cascades', 'c1')).toEqual({ ...(v < 3 ? { ...CASCADE_SETTING_DEFAULTS, ...c } : c), ...(v < 4 ? { settings: {} } : {}) });
 			// Version 2 indexes what each queued operation touches, and gives the entries already queued theirs.
-			expect(await db.getAll('outbox')).toEqual([v < 2 ? { ...entry, touches: ['q:q1', 'qq:q1:3'] } : entry]);
+			// Version 4 drops a cascade's settings from a queued options change, and the change with them when nothing else is left.
+			const kept = await db.getAll('outbox');
+			expect(kept[0]).toEqual(v < 2 ? { ...entry, touches: ['q:q1', 'qq:q1:3'] } : entry);
+			if (v < 4) {
+				expect(kept.map((e) => e.device_seq)).toEqual([7, 10]);
+				expect(kept[1].op).toEqual({ id: 'b', device_seq: 10, seen_seq: 0, at: 't', type: 'set_cascade_options', cascade_id: 'c1', segment_size: 5 });
+				expect(await db.get('meta', 'device_settings')).toBeUndefined();
+				expect(await db.get('meta', 'shared_device')).toBeUndefined();
+			} else expect(kept).toHaveLength(1);
 			expect(await db.countFromIndex('outbox', 'touches', 'qq:q1:3')).toBe(v < 2 ? 1 : 0);
 			db.close();
 		}
@@ -443,20 +460,65 @@ describe('the per-user database', () => {
 	});
 });
 
-describe('the preferences view', () => {
-	it('uses the documented defaults before the first pull and lays pending changes over the base', async () => {
+describe("a cascade's settings", () => {
+	it('set_cascade_settings makes changes for the cascade on all devices, each stamped and checked as the server checks it', async () => {
 		const db = await freshDb();
-		expect((await preferencesView(db)).default_clear_threshold).toBe(80);
-		await applyLocally(db, { type: 'set_preferences', default_clear_threshold: 70 });
-		await applyLocally(db, { type: 'set_preferences', leave_value_decimals: 2, default_clear_threshold: 75 });
-		await applyLocally(db, {
-			type: 'set_bindings',
-			bindings: [{ action: 'show_next', kind: 'key', code: 'Enter', ctrl: false, shift: false, alt: false, meta: false }]
+		await seed(db, { cascade_id: 'c1', source_id: 'q1', count: 5, seed: 1n });
+		const t1 = new Date('2026-11-17T10:00:00.000Z');
+		const t2 = new Date('2026-11-17T11:00:00.000Z');
+		await applyLocally(db, { type: 'set_cascade_settings', cascade_id: 'c1', settings: { show_definitions: false, show_hooks: false } }, () => t1);
+		await applyLocally(db, { type: 'set_cascade_settings', cascade_id: 'c1', settings: { reveal_correct: false, leave_value_decimals: 3, show_hooks: null } }, () => t2);
+		const read = async () => (await view.cascade(db.transaction(APPLY_STORES) as unknown as RwTx, 'c1'))!.settings;
+		const a = t1.toISOString();
+		const b = t2.toISOString();
+		expect(await read()).toEqual({
+			show_definitions: { value: false, at: a },
+			show_hooks: { value: null, at: b },
+			reveal_correct: { value: false, at: b },
+			leave_value_decimals: { value: 3, at: b }
 		});
-		const v = await preferencesView(db);
-		expect([v.default_clear_threshold, v.leave_value_decimals]).toEqual([75, 2]);
-		expect(v.bindings.map((b) => b.code)).toEqual(['Enter']);
-		// Dropping the pending operation (a stale rejection) reverts the view.
-		expect(layPreferences(defaultPreferences(), []).default_clear_threshold).toBe(80);
+		// An older change to a setting is applied, and loses to the later one.
+		await applyLocally(db, { type: 'set_cascade_settings', cascade_id: 'c1', settings: { show_hooks: true } }, () => t1);
+		expect((await read()).show_hooks).toEqual({ value: null, at: b });
+		const bad = [
+			{ leave_value_decimals: 4 },
+			{ leave_value_decimals: 1.5 },
+			{ show_hooks: 'yes' },
+			{ 'Bad-Name': 1 },
+			{ question_font: 'a\u0000b' },
+			{ bindings: 'x'.repeat(17 * 1024) }
+		];
+		const before = await read();
+		for (const settings of [...bad, {}]) {
+			await expect(applyLocally(db, { type: 'set_cascade_settings', cascade_id: 'c1', settings } as NewOp)).rejects.toMatchObject({
+				reason: 'invalid'
+			});
+		}
+		expect(await read()).toEqual(before);
+	});
+});
+
+describe('a change a page’s button makes', () => {
+	it('is answered null when the rules refuse it, with nothing queued, where applyLocally throws; one they take is applied', async () => {
+		const db = await freshDb();
+		await seed(db, { cascade_id: 'c1', source_id: 'q1', count: 5, seed: 1n });
+		// Restore, pressed in a tab still showing the cascade as trashed after another tab restored it.
+		expect(await applyOrRefuse(db, { type: 'restore_cascade', cascade_id: 'c1' })).toBeNull();
+		// Delete forever on a level that is being studied again.
+		expect(await applyOrRefuse(db, { type: 'purge_quiz', quiz_id: 'q1' })).toBeNull();
+		expect(await db.count('outbox')).toBe(0);
+		await expect(applyLocally(db, { type: 'restore_cascade', cascade_id: 'c1' })).rejects.toBeInstanceOf(Rejected);
+		// Move to Trash is taken, once.
+		expect((await applyOrRefuse(db, { type: 'trash_cascade', cascade_id: 'c1' }))?.entry.op.type).toBe('trash_cascade');
+		expect(await applyOrRefuse(db, { type: 'trash_cascade', cascade_id: 'c1' })).toBeNull();
+		expect(await db.count('outbox')).toBe(1);
+		// The line the page then shows is the one Create and Duplicate end a refusal with.
+		expect(CHANGE_REFUSED).toMatch(/could not be .*\. Try again\.$/);
+	});
+
+	it('throws what is not a refusal by the rules', async () => {
+		const db = await freshDb();
+		db.close();
+		await expect(applyOrRefuse(db, { type: 'trash_cascade', cascade_id: 'c1' })).rejects.toBeDefined();
 	});
 });

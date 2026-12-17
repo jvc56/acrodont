@@ -5,17 +5,20 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { initSession, session } from '$lib/auth/session.svelte';
-	import { startSync } from '$lib/sync/runtime.svelte';
+	import { keepNoticesFor, startSync, tabMaySync } from '$lib/sync/runtime.svelte';
 	import { applyUpdate, updates, watchUpdates } from '$lib/sw/client.svelte';
+	import { askToKeepData, watchOffline } from '$lib/sw/offline.svelte';
+	import InstallTip from '$lib/components/InstallTip.svelte';
 	import Notices from '$lib/components/Notices.svelte';
 	import AppHeader from '$lib/components/AppHeader.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+	import { documentTitle, pageTitle } from '$lib/title.svelte';
 
 	let { children } = $props();
 
 	// Every page except these requires a logged-in user (PLAN.md § Accounts).
+	// The root is the Cascades page: signed out, it goes to the log-in page.
 	const PUBLIC = [
-		'/',
 		'/login',
 		// Signs in itself (local stacks only); it must not be sent to /login first.
 		'/dev-login',
@@ -30,19 +33,36 @@
 	// the player, which keeps the whole screen for the quiz.
 	const PLAYER = /^\/cascades\/[0-9a-f-]{36}$/;
 	const showHeader = $derived(
-		!!session.userId && (page.url.pathname === '/' || !PUBLIC.includes(page.url.pathname)) && !PLAYER.test(page.url.pathname)
+		!!session.userId && !PUBLIC.includes(page.url.pathname) && !PLAYER.test(page.url.pathname)
 	);
+
+	// The tab's title (lib/title): Search's, shown on its own or over a quiz, or the page's own.
+	const title = $derived(documentTitle(page.url.pathname === '/search' || !!page.state.search, pageTitle.name));
 
 	onMount(() => {
 		initSession();
 		void watchUpdates();
+		watchOffline();
 	});
 
-	// Sync runs while an account is signed in and this tab still belongs to it.
+	// Signed in, there is study to keep: ask the browser to keep it.
+	$effect(() => {
+		if (session.userId) void askToKeepData();
+	});
+
+	// Sync runs while an account is signed in, this tab still belongs to it, and
+	// no newer build has been activated in another tab, whether or not it took
+	// the database: a tab that cannot sync, or that syncs as a build the server
+	// may no longer take, must not hold the lock the updated tab is waiting for.
 	$effect(() => {
 		const id = session.userId;
-		if (!id || session.signedOutInAnotherTab) return;
+		if (!id || !tabMaySync(session, updates.updatedElsewhere)) return;
 		return startSync(id);
+	});
+
+	// An account's sync notices leave the screen when it logs out of this tab.
+	$effect(() => {
+		keepNoticesFor(session.userId);
 	});
 
 	$effect(() => {
@@ -59,8 +79,8 @@
 </script>
 
 <svelte:head>
-	<link rel="icon" href={favicon} />
-	<title>Acrodont</title>
+	<link rel="icon" href={favicon} type="image/svg+xml" />
+	<title>{title}</title>
 </svelte:head>
 
 <div class="min-h-screen bg-background text-foreground">
@@ -79,6 +99,7 @@
 	<Notices />
 	{#if session.ready}
 		{#if showHeader}<AppHeader />{/if}
+		{#if showHeader}<InstallTip />{/if}
 		{@render children()}
 	{/if}
 	<ConfirmDialog />

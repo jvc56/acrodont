@@ -1,0 +1,51 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO cascades (id, user_id, name, quiz_type, lexicon_id, leave_set_id, spec_id, clear_threshold,\n                               segment_size, progression, options_changed_at, options_seq,\n                               options_device_id, question_count, depth, peak_depth, updated_seq, settings,\n                               storage_bytes, question_keys)\n         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 1, 1, $12, $15::text::jsonb, $16, $17)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        {
+          "Custom": {
+            "name": "quiz_type",
+            "kind": {
+              "Enum": [
+                "anagram",
+                "definition",
+                "leave_value"
+              ]
+            }
+          }
+        },
+        "Int2",
+        "Int4",
+        "Uuid",
+        "Int2",
+        "Int4",
+        {
+          "Custom": {
+            "name": "quiz_progression",
+            "kind": {
+              "Enum": [
+                "ladder",
+                "drill"
+              ]
+            }
+          }
+        },
+        "Timestamptz",
+        "Int8",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5256b22f647fcba4853dec72e2541757c09b132f715753b4016f3f18524c29b9"
+}

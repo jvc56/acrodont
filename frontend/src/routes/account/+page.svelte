@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { INFO, SCOPE } from '$lib/settings-info';
+	import { INFO } from '$lib/settings-info';
 	import { confirmAction } from '$lib/confirm.svelte';
 	import { goto } from '$app/navigation';
 	import { Button } from '$lib/components/ui/button';
@@ -12,26 +12,17 @@
 	import { describe } from '$lib/auth/errors';
 	import { forgetSession, logout, session } from '$lib/auth/session.svelte';
 	import { removeAccountData } from '$lib/local/accounts';
-	import { applyLocally, type NewOp } from '$lib/local/apply';
-	import { closeUserDb, userDb } from '$lib/local/open';
-	import { onMount } from 'svelte';
-	import AccountPreferences from '$lib/components/account/AccountPreferences.svelte';
-	import ControlsEditor from '$lib/components/account/ControlsEditor.svelte';
-	import StorageCard from '$lib/components/account/StorageCard.svelte';
-	import DisplaySettings from '$lib/components/player/DisplaySettings.svelte';
+	import { closeUserDb, countUnsent } from '$lib/local/open';
 	import SettingRow from '$lib/components/SettingRow.svelte';
-	import { display } from '$lib/player/display.svelte';
-	import type { UserDb } from '$lib/local/db';
-	import { getMeta } from '$lib/local/meta';
-	import { preferencesView } from '$lib/local/preferences';
-	import type { PreferencesRow } from '$lib/local/rows';
-	import { afterLocalWrite, syncNow, syncState } from '$lib/sync/runtime.svelte';
+	import LexiconPacks from '$lib/components/search/LexiconPacks.svelte';
+	import { syncNow, syncState, tabMaySync, unsentCount } from '$lib/sync/runtime.svelte';
+	import { updates } from '$lib/sw/client.svelte';
 
-	let current = $state('');
-	let next = $state('');
-	let pwErrors = $state<FieldError[]>([]);
-	let pwMessage = $state<string | null>(null);
-	let pwError = $state<string | null>(null);
+	// A signed-in change of password (PLAN.md § Accounts): the current one, then the new.
+	let currentPw = $state('');
+	let newPw = $state('');
+	let changeErrors = $state<FieldError[]>([]);
+	let changeMessage = $state<string | null>(null);
 
 	let everywherePw = $state('');
 	let everywhereErrors = $state<FieldError[]>([]);
@@ -43,35 +34,24 @@
 
 	let removeData = $state(false);
 
-	let db = $state<UserDb | null>(null);
-	let prefs = $state<PreferencesRow | null>(null);
-	let maxQuiz = $state(130_000);
-
-	async function refreshPrefs() {
-		if (db) prefs = await preferencesView(db);
-	}
-
-	async function savePref(field: keyof PreferencesRow, value: unknown) {
-		if (!db) return;
-		await applyLocally(db, { type: 'set_preferences', [field]: value } as NewOp);
-		afterLocalWrite();
-		await refreshPrefs();
-	}
-
-	onMount(() => {
-		void (async () => {
-			if (!session.userId) return;
-			db = await userDb(session.userId, session.username);
-			maxQuiz = (await getMeta(db, 'server')).max_quiz_questions;
-			await display.load(db);
-			await refreshPrefs();
-		})();
-	});
-
-	// A pull may change the preferences row.
+	// "N changes haven't synced yet". A tab that has stopped syncing (signed out
+	// or updated in another tab) cannot send what it holds and no longer counts
+	// it: there the count comes from the account's own database (`unsentCount`),
+	// read again whenever this tab's sync state changes or the box is ticked.
+	const stopped = $derived(!tabMaySync(session, updates.updatedElsewhere));
+	let unsent = $state<number | null>(null);
 	$effect(() => {
-		void syncState.changed.tick;
-		void refreshPrefs();
+		void syncState.pending;
+		void syncState.status;
+		void stopped;
+		void removeData;
+		const id = session.userId;
+		if (!id) return;
+		let current = true;
+		void unsentCount(id).then((n) => {
+			if (current) unsent = n;
+		});
+		return () => (current = false);
 	});
 
 	function fieldErrorsOr(e: unknown, set: (f: FieldError[]) => void): string | null {
@@ -84,14 +64,15 @@
 
 	async function changePassword(e: SubmitEvent) {
 		e.preventDefault();
-		pwErrors = [];
-		pwError = pwMessage = null;
+		changeErrors = [];
+		changeMessage = null;
 		try {
-			await authApi.changePassword(current, next);
-			current = next = '';
-			pwMessage = 'Password changed. Your other devices have been signed out.';
+			await authApi.changePassword(currentPw, newPw);
+			currentPw = '';
+			newPw = '';
+			changeMessage = 'Your password is changed. Every other session has been signed out; this one keeps working.';
 		} catch (err) {
-			pwError = fieldErrorsOr(err, (f) => (pwErrors = f));
+			changeMessage = fieldErrorsOr(err, (f) => (changeErrors = f));
 		}
 	}
 
@@ -136,14 +117,31 @@
 	}
 
 	async function doLogout() {
-		const id = session.userId;
 		// The app tries to sync first, then always completes locally.
 		if (navigator.onLine) await Promise.race([syncNow(), new Promise((r) => setTimeout(r, 5000))]).catch(() => undefined);
-		await logout();
+		const id = session.userId;
 		if (removeData && id) {
-			closeUserDb();
-			await removeAccountData(id);
+			// Whatever that sync did not send is about to be deleted with the rest:
+			// a long outbox still draining, a server asking the device to wait, a
+			// sync led by another tab, a tab that has stopped syncing. Counted now
+			// from the account's own database, and asked about, whatever the status
+			// line above was showing; a count that cannot be made is asked about too.
+			const left = await countUnsent(id);
+			if (left !== 0) {
+				const ok = await confirmAction({
+					title: 'Discard changes that haven’t synced?',
+					body:
+						left === null
+							? 'This device’s copy could not be checked for changes that haven’t synced. Removing this account’s data from this device discards any there are for good. Log out without removing the data and they will sync the next time you log in here.'
+							: `${left === 1 ? '1 change hasn’t' : `${left} changes haven’t`} synced yet. Removing this account’s data from this device discards ${left === 1 ? 'it' : 'them'} for good. Log out without removing the data and ${left === 1 ? 'it' : 'they'} will sync the next time you log in here.`,
+					action: 'Remove and log out',
+					destructive: true
+				});
+				if (!ok) return;
+			}
 		}
+		// The removal is part of the logout, ahead of its request: it needs no connection.
+		await logout({ removeData });
 		await goto('/login', { replaceState: true });
 	}
 
@@ -164,14 +162,14 @@
 			<!-- Only changes that cannot sync now matter at logout. Online, a change
 			     syncs within a second, and the header's sync status shows that: a
 			     line here would come and go with every setting changed. -->
-			{#if (syncState.pending ?? 0) > 0 && (syncState.status === 'offline' || syncState.status === 'needs_login' || session.needsLogin)}
+			{#if (unsent ?? 0) > 0 && (stopped || syncState.status === 'offline' || syncState.status === 'refused' || syncState.status === 'needs_login' || session.needsLogin)}
 				<p class="text-sm" role="status">
-					{syncState.pending === 1 ? '1 change hasn’t' : `${syncState.pending} changes haven’t`} synced yet. {syncState.pending === 1 ? 'It' : 'They'}
+					{unsent === 1 ? '1 change hasn’t' : `${unsent} changes haven’t`} synced yet. {unsent === 1 ? 'It' : 'They'}
 					will sync the next time you log in on this device.
 				</p>
 				{#if removeData}
 					<p class="text-sm text-destructive">
-						Removing this account’s data discards {syncState.pending === 1 ? 'that change' : `those ${syncState.pending} changes`}.
+						Removing this account’s data discards {unsent === 1 ? 'that change' : `those ${unsent} changes`}.
 					</p>
 				{/if}
 			{/if}
@@ -179,42 +177,19 @@
 		</Card.Content>
 	</Card.Root>
 
-	{#if db && prefs}
-		<!-- Each group of settings says where it applies (SCOPE), in the player's words. -->
-		<Card.Root id="every-cascade">
-			<Card.Header>
-				<Card.Title>Every cascade</Card.Title>
-				<Card.Description>{SCOPE.every}</Card.Description>
-			</Card.Header>
-			<Card.Content><AccountPreferences {prefs} {maxQuiz} part="every" save={savePref} /></Card.Content>
-		</Card.Root>
-		<Card.Root id="new-cascades">
-			<Card.Header>
-				<Card.Title>Defaults for new cascades</Card.Title>
-				<Card.Description>{SCOPE.defaults}</Card.Description>
-			</Card.Header>
-			<Card.Content><AccountPreferences {prefs} {maxQuiz} part="defaults" save={savePref} /></Card.Content>
-		</Card.Root>
-		<Card.Root id="display">
-			<Card.Header>
-				<Card.Title>On this device</Card.Title>
-				<Card.Description>{SCOPE.device}</Card.Description>
-			</Card.Header>
-			<Card.Content><DisplaySettings /></Card.Content>
-		</Card.Root>
-		<ControlsEditor {db} bindings={prefs.bindings} onchange={refreshPrefs} />
-		<StorageCard {db} />
-	{/if}
+	<LexiconPacks />
 
 	<Card.Root>
-		<Card.Header><Card.Title>Change password</Card.Title></Card.Header>
+		<Card.Header>
+			<Card.Title>Change password</Card.Title>
+			<Card.Description>Signs out every other session. This device stays signed in.</Card.Description>
+		</Card.Header>
 		<Card.Content>
 			<form class="grid gap-4" onsubmit={changePassword}>
-				<FormError message={pwError} />
-				{#if pwMessage}<p class="text-sm">{pwMessage}</p>{/if}
-				<Field id="current_password" label="Current password" type="password" bind:value={current} errors={pwErrors} autocomplete="current-password" />
-				<Field id="new_password" label="New password" type="password" bind:value={next} errors={pwErrors} autocomplete="new-password" />
-				<Button type="submit">Change password</Button>
+				{#if changeMessage}<p class="text-sm" role="status">{changeMessage}</p>{/if}
+				<Field id="current_password" label="Current password" type="password" bind:value={currentPw} errors={changeErrors} autocomplete="current-password" />
+				<Field id="new_password" label="New password" type="password" bind:value={newPw} errors={changeErrors} autocomplete="new-password" />
+				<Button type="submit" variant="outline">Change password</Button>
 			</form>
 		</Card.Content>
 	</Card.Root>

@@ -52,7 +52,8 @@ pub fn prepare(state: &AppState, lexicon: &str, quiz_type: QuizType, filters: &V
         return Err(path_errors(vec![PathError::new(&[], "lexicon", format!("{lexicon} has no leave values."))]));
     }
     let tree = parse_tree(filters).map_err(path_errors)?;
-    let info = TargetInfo { lexicon: &lex, leaves: leaves.as_ref(), snapshot: &snap };
+    let lexicon_named = |n: &str| snap.lexicon_by_name(n).cloned();
+    let info = TargetInfo { lexicon: &lex, leaves: leaves.as_ref(), lexicon_named: &lexicon_named };
     let spec = validate(&tree, quiz_type, Some(&info)).map_err(path_errors)?.expect("a target gives a spec");
     Ok(Prepared { lexicon: lex, leaves, quiz_type, spec, tree })
 }
@@ -105,9 +106,14 @@ async fn preview(
     let keys = run(&state, &prepared).await?;
     let dist = &prepared.lexicon.distribution;
     let sample: Vec<String> = keys.iter().take(SAMPLE_SIZE).map(|k| dist.to_magpie(k)).collect();
+    // What a cascade made from this search would hold as created, with the
+    // keys' real bytes (STORAGE_LIMIT_PLAN.md § S6).
+    let key_bytes: i64 = keys.iter().map(|k| dist.to_magpie(k).len() as i64).sum();
+    let storage_bytes = crate::storage::new_cascade_bytes(keys.len() as i64, key_bytes, crate::storage::spec_bytes(&prepared.tree));
     Ok(Json(json!({
         "count": keys.len(),
         "sample": sample,
         "over_cap": keys.len() > state.config.max_quiz_questions as usize,
+        "storage_bytes": storage_bytes,
     })))
 }

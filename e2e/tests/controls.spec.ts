@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { createCascade, login, newUser, playerPref, press } from './support';
+import { createCascade, login, newUser, openPlayerSettings, playerSetting, press } from './support';
 
 // PLAN.md § End-to-end tests → Desktop controls.
 
@@ -30,8 +30,12 @@ test('desktop controls', async ({ page, browser, baseURL }) => {
 	await page.waitForTimeout(150);
 
 	// Left click shows and advances, right click toggles, middle click goes back.
-	await area(page).click({ position: { x: 200, y: 300 } });
+	// A button acts as it goes down: the answer is shown before it comes back up.
+	const box = (await area(page).boundingBox())!;
+	await page.mouse.move(box.x + 200, box.y + 300);
+	await page.mouse.down();
 	await expect(page.locator('[data-grade="correct"]')).toBeVisible();
+	await page.mouse.up();
 	await page.waitForTimeout(150);
 	await area(page).click({ button: 'right', position: { x: 200, y: 300 } });
 	await expect(page.locator('[data-grade="missed"]')).toBeVisible();
@@ -62,9 +66,9 @@ test('desktop controls', async ({ page, browser, baseURL }) => {
 	await at(page, 2);
 	await expect(page.locator('[data-grade="correct"]')).toBeVisible();
 
-	// Rebind Toggle grade to the wheel and to Shift+T on the Account page, in
-	// place of right click and M; X stays bound for the typed-mode check below.
-	await page.goto('/account');
+	// Rebind Toggle grade to the wheel and to Shift+T in Settings' Controls
+	// section, in place of right click and M; X stays bound for the typed-mode check below.
+	await openPlayerSettings(page);
 	const toggle = section(page, 'Toggle grade');
 	for (const name of [/^Right click/, /^M/]) {
 		await toggle.getByRole('listitem').filter({ hasText: name }).getByRole('button', { name: 'Remove binding' }).click();
@@ -79,10 +83,11 @@ test('desktop controls', async ({ page, browser, baseURL }) => {
 		await page.keyboard.press('Shift+KeyT');
 	});
 	await expect(page.getByText('Shift+T')).toBeVisible();
-	// Escape cancels capture instead of being bound.
+	// Escape cancels capture instead of being bound, and leaves Settings open.
 	await page.getByRole('button', { name: 'Add binding' }).first().click();
 	await page.keyboard.press('Escape');
 	await expect(page.getByText('Press a key, click or scroll here.')).toHaveCount(0);
+	await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
 	// A stroke of another action moves, with the notice, and the old action keeps its other binding.
 	await bindOn(page, 'Previous', async () => {
 		await page.keyboard.press('Space');
@@ -109,35 +114,46 @@ test('desktop controls', async ({ page, browser, baseURL }) => {
 	await at(page, 2);
 	await press(page, 'Space');
 	await expect(page.locator('[data-grade="correct"]')).toBeVisible();
-	await area(page).hover();
-	await page.mouse.wheel(0, 100);
-	await page.mouse.wheel(0, 100);
-	await page.mouse.wheel(0, 100);
+	// A flick is a burst of wheel events a few milliseconds apart, dispatched here in one task:
+	// separate page.mouse.wheel calls are each a round trip, which on a busy CI runner can
+	// land further apart than the player's 150 ms flick window and so act twice. Two events,
+	// so acting on both would toggle the grade back.
+	await area(page).evaluate((el) => {
+		for (let i = 0; i < 2; i++) el.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }));
+	});
+	await expect(page.locator('[data-grade="missed"]')).toBeVisible();
+	await page.waitForTimeout(300);
 	await expect(page.locator('[data-grade="missed"]')).toBeVisible();
 	await page.waitForTimeout(200);
 	await page.keyboard.press('Shift+KeyT');
 	await expect(page.locator('[data-grade="correct"]')).toBeVisible();
 
-	// The change syncs to a second browser.
+	// A change saves for this cascade on this device: a second browser keeps the
+	// defaults, and they survive a reload here.
 	await page.goto('/cascades');
 	await expect(page.getByText('Synced')).toBeVisible({ timeout: 30_000 });
 	const other = await browser.newContext({ baseURL });
 	const p2 = await other.newPage();
 	await login(p2, username);
-	await p2.goto('/account');
-	await expect(p2.getByText('Shift+T')).toBeVisible({ timeout: 30_000 });
-	await expect(p2.getByText('Wheel down')).toBeVisible();
+	await p2.goto(player);
+	await openPlayerSettings(p2);
+	await expect(section(p2, 'Toggle grade').getByRole('listitem').filter({ hasText: /^Right click/ })).toBeVisible({ timeout: 30_000 });
+	await expect(p2.getByText('Shift+T')).toHaveCount(0);
+	await expect(p2.getByText('Wheel down')).toHaveCount(0);
 	await other.close();
+	await page.goto(player);
+	await page.reload();
+	await openPlayerSettings(page);
+	await expect(page.getByText('Shift+T')).toBeVisible({ timeout: 30_000 });
 
 	// Typed mode: bound letters, Space and Backspace type; Ctrl+Backspace, bound, still goes back.
-	await page.goto('/account');
 	await bindOn(page, 'Previous', async () => {
 		await page.keyboard.press('Control+Backspace');
 	});
 	await expect(section(page, 'Previous').getByRole('listitem').filter({ hasText: /^Ctrl\+Backspace/ })).toBeVisible();
 	await page.goto(player);
 	await at(page, 2);
-	await playerPref(page, 'Answer mode for this cascade', 'typed');
+	await playerSetting(page, 'Answer mode', 'typed');
 	const input = page.getByLabel('Type an answer');
 	await input.focus();
 	await page.keyboard.press('KeyX');

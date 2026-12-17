@@ -8,11 +8,10 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::sync::{insert_cascade, Device, Setup};
+use common::sync::{assert_storage_consistent, insert_cascade, Device, Setup};
 use common::TestApp;
 use serde_json::{json, Value};
 use uuid::Uuid;
-use acrodont::cascade::order::shuffle;
 
 fn fixture() -> Value {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../contract-fixtures/cascade/rules.json");
@@ -33,20 +32,20 @@ fn wire_op(dev: &mut Device<'_>, op: &Value, cascade: Uuid) -> Value {
 }
 
 async fn db_state(app: &TestApp, cascade: Uuid) -> Value {
-    let c: Option<(i32, i32, i32, bool, bool, i32, String, bool)> = sqlx::query_as(
+    let c: Option<(i32, i32, i32, bool, bool, i32, String)> = sqlx::query_as(
         "SELECT depth, peak_depth, attempts_since_completion, completed_at IS NOT NULL, trashed_at IS NOT NULL,
-                segment_size, progression::text, require_alphabetical FROM cascades WHERE id = $1",
+                segment_size, progression::text FROM cascades WHERE id = $1",
     )
     .bind(cascade)
     .fetch_optional(app.db())
     .await
     .unwrap();
     #[derive(sqlx::FromRow)]
-    struct Q(Uuid, i32, String, String, Option<Uuid>, Option<i32>, Option<i32>, bool, i32, String, bool, i32, i64, i32, i64, i32, i32, i32, i32);
+    struct Q(Uuid, i32, String, String, Option<Uuid>, Option<i32>, Option<i32>, bool, i32, i64, i32, i64, i32, i32, i32, i32);
     let quizzes: Vec<Q> =
         sqlx::query_as(
             "SELECT id, level, status::text, origin::text, origin_quiz_id, origin_attempt, origin_segment_end,
-                    segment_chain, segment_size, progression::text, require_alphabetical, attempt, shuffle_seed,
+                    segment_chain, attempt, shuffle_seed,
                     question_count, questions_hash, correct_count, missed_count, cursor, run_start
              FROM quizzes WHERE cascade_id = $1 ORDER BY id",
         )
@@ -56,30 +55,26 @@ async fn db_state(app: &TestApp, cascade: Uuid) -> Value {
         .unwrap();
     let mut out = Vec::new();
     for q in quizzes {
-        let rows: Vec<(i32, i32, Option<String>)> = sqlx::query_as(
-            "SELECT question_idx, position, grade::text FROM quiz_questions WHERE quiz_id = $1 ORDER BY question_idx",
+        let rows: Vec<(i32, Option<String>)> = sqlx::query_as(
+            "SELECT question_idx, grade::text FROM quiz_questions WHERE quiz_id = $1 ORDER BY question_idx",
         )
         .bind(q.0)
         .fetch_all(app.db())
         .await
         .unwrap();
         let questions: Vec<u32> = rows.iter().map(|r| r.0 as u32).collect();
-        // Invariants: the counters match the grades, and the positions come
-        // from the seed through the shared shuffle.
-        let correct = rows.iter().filter(|r| r.2.as_deref() == Some("correct")).count() as i32;
-        let missed = rows.iter().filter(|r| r.2.as_deref() == Some("missed")).count() as i32;
-        assert_eq!((q.15, q.16), (correct, missed), "counters match grades");
-        let mut by_pos = rows.clone();
-        by_pos.sort_by_key(|r| r.1);
-        let order: Vec<u32> = by_pos.iter().map(|r| r.0 as u32).collect();
-        assert_eq!(order, shuffle(&questions, q.12 as u64), "positions come from the seed");
+        // Invariant: the counters match the grades. Positions are never
+        // stored; every side computes them from the seed.
+        let correct = rows.iter().filter(|r| r.1.as_deref() == Some("correct")).count() as i32;
+        let missed = rows.iter().filter(|r| r.1.as_deref() == Some("missed")).count() as i32;
+        assert_eq!((q.12, q.13), (correct, missed), "counters match grades");
         out.push(json!({
             "id": q.0.to_string(), "level": q.1, "status": q.2, "origin": q.3,
             "origin_quiz_id": q.4.map(|u| u.to_string()), "origin_attempt": q.5, "origin_segment_end": q.6,
-            "segment_chain": q.7, "segment_size": q.8, "progression": q.9, "require_alphabetical": q.10,
-            "attempt": q.11, "shuffle_seed": (q.12 as u64).to_string(), "question_count": q.13,
-            "questions_hash": (q.14 as u64).to_string(), "questions": questions, "correct": q.15, "missed": q.16,
-            "cursor": q.17, "run_start": q.18,
+            "segment_chain": q.7,
+            "attempt": q.8, "shuffle_seed": (q.9 as u64).to_string(), "question_count": q.10,
+            "questions_hash": (q.11 as u64).to_string(), "questions": questions, "correct": q.12, "missed": q.13,
+            "cursor": q.14, "run_start": q.15,
         }));
     }
     let Some(c) = c else {
@@ -91,7 +86,7 @@ async fn db_state(app: &TestApp, cascade: Uuid) -> Value {
     assert_eq!(levels, (1..=i64::from(c.0)).collect::<Vec<_>>());
     json!({
         "depth": c.0, "peak_depth": c.1, "attempts_since_completion": c.2, "completed": c.3, "trashed": c.4,
-        "purged": false, "segment_size": c.5, "progression": c.6, "require_alphabetical": c.7, "quizzes": out,
+        "purged": false, "segment_size": c.5, "progression": c.6, "quizzes": out,
     })
 }
 
@@ -115,7 +110,7 @@ fn expected(state: &Value) -> Value {
     json!({
         "depth": c["depth"], "peak_depth": c["peak_depth"], "attempts_since_completion": c["attempts_since_completion"],
         "completed": c["completions"].as_u64().unwrap() > 0, "trashed": c["trashed"], "purged": false,
-        "segment_size": c["segment_size"], "progression": c["progression"], "require_alphabetical": c["require_alphabetical"],
+        "segment_size": c["segment_size"], "progression": c["progression"],
         "quizzes": quizzes,
     })
 }
@@ -129,7 +124,7 @@ fn same_result(got: &Value, want: &Value, ctx: &str) {
 }
 
 async fn run_vectors(pool: sqlx::PgPool, filter: impl Fn(&str) -> bool) {
-    let app = TestApp::with(pool, &[("SYNC_RATE_PER_MINUTE", "100000"), ("MAX_CASCADES_PER_USER", "1000")]).await;
+    let app = TestApp::with(pool, &[("SYNC_RATE_PER_MINUTE", "100000")]).await;
     let c = app.signed_in("player").await;
     let user = c.user_id.unwrap();
     let mut dev = Device::new(c);
@@ -150,7 +145,6 @@ async fn run_vectors(pool: sqlx::PgPool, filter: impl Fn(&str) -> bool) {
         setup.threshold = s["clear_threshold"].as_i64().unwrap() as i16;
         setup.segment_size = s["segment_size"].as_i64().unwrap() as i32;
         setup.progression = if s["progression"] == "drill" { "drill" } else { "ladder" };
-        setup.require_alphabetical = s["require_alphabetical"].as_bool().unwrap();
         setup.source_seed = s["source_seed"].as_str().unwrap().parse().unwrap();
         setup.source_id = s["source_quiz_id"].as_str().unwrap().parse().unwrap();
         insert_cascade(&app, user, &setup).await;
@@ -178,6 +172,10 @@ async fn run_vectors(pool: sqlx::PgPool, filter: impl Fn(&str) -> bool) {
             }
             if let Some(state) = steps[j - 1].get("state") {
                 assert_eq!(db_state(&app, setup.cascade_id).await, expected(state), "{name} after step {}", j - 1);
+                // STORAGE_LIMIT_PLAN.md § Tests: each cascade's figure is what
+                // its rows hold, and the user's total their sum, after every
+                // operation the vectors make.
+                assert_storage_consistent(&app, user).await;
             }
             i = j;
         }

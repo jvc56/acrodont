@@ -8,7 +8,7 @@ State, under FAKE_DIR:
   s3/<bucket>/<key>    objects for `aws s3 cp`
   ecr/<repo>/<tag>     images ECR holds; the file holds imagePushedAt
   ecs/running.json     what the service runs: {"tag", "cpu", "memory"}
-  ecs/desired          the service's desired count (default 1)
+  ecs/desired          the service's desired count (default 1; an apply sets prod.tfvars')
   runtask/<n>.json     each run-task: {"overrides", "exec", "network", "env"}
   tasks/<n>.json       each task: {"status", "exit", "output", "reason"}
   psql/<n>.{args,stdin,env}  what the stub psql inside a task was given
@@ -26,11 +26,18 @@ Switches, from the environment: FAKE_STS_FAIL, FAKE_ACCOUNT, FAKE_PLAN_RC (2),
 FAKE_APPLY_RC (0), FAKE_APPLY_TOUCH_S3 (another deployer uploads prod.tfvars
 during the apply), FAKE_ROLLBACK (the circuit breaker keeps the old task
 definition), FAKE_CI / FAKE_CI_SCHEDULED ("completed success", or "none"),
+FAKE_CI_SCHEDULED_AGE_HOURS (5: how long ago the scheduled run was made),
 FAKE_TASK_EXIT (overrides a one-off task's exit code), FAKE_PSQL_EXIT,
+FAKE_RUN_TASK_FAIL ("error": run-task itself fails, as with an expired
+sign-in; "capacity": it answers with no task and a failure),
 FAKE_TG_FAIL_ROUNDS (target-in-service waits that time out first),
-FAKE_CURL_FAIL, FAKE_SNS_PENDING, FAKE_RDS_SUB_STATUS (active),
+FAKE_CURL_FAIL, FAKE_SNS_PENDING,
+FAKE_DRILL_ALARM ("missing": no acrodont-no-drill-7d; "silent": it has no action), FAKE_RDS_SUB_STATUS (active),
 FAKE_RULE_BROKEN (a rule whose pattern matches every ECS event),
 FAKE_SETTLE_POLLS (describe-services calls that still show two deployments),
+FAKE_DRAINING_POLLS (list-tasks calls that still show a stopping task draining),
+FAKE_UPDATE_SERVICE_FAIL, FAKE_RESTART_ROLLBACK (a restart's deployment is
+rolled back: the service settles on another),
 FAKE_TF_VERSION (1.16.5), FAKE_BUILD_FAIL.
 """
 import datetime
@@ -188,10 +195,14 @@ def running():
 def ecs(op, pos, opt, q):
     if op == "describe-services":
         desired = int(read(path("ecs", "desired"), "1").strip())
-        deps = [{"status": "PRIMARY", "rolloutState": "COMPLETED", "taskDefinition": TD_ARN}]
+        dep = read(path("ecs", "deployment"), "ecs-svc/0").strip()
+        if os.environ.get("FAKE_RESTART_ROLLBACK") and dep != "ecs-svc/0":
+            dep += "-rollback"
+        deps = [{"id": dep, "status": "PRIMARY", "rolloutState": "COMPLETED", "taskDefinition": TD_ARN}]
         if count("settle_polls") <= int(os.environ.get("FAKE_SETTLE_POLLS", "0")):
-            deps = [{"status": "PRIMARY", "rolloutState": "IN_PROGRESS", "taskDefinition": TD_ARN},
-                    {"status": "ACTIVE", "rolloutState": "COMPLETED", "taskDefinition": TD_ARN[:-1] + "6"}]
+            deps = [{"id": dep, "status": "PRIMARY", "rolloutState": "IN_PROGRESS", "taskDefinition": TD_ARN},
+                    {"id": "ecs-svc/old", "status": "ACTIVE", "rolloutState": "COMPLETED",
+                     "taskDefinition": TD_ARN[:-1] + "6"}]
         out(json.dumps({"services": [{
             "serviceName": opt["--services"], "desiredCount": desired, "runningCount": desired,
             "deployments": deps,
@@ -205,9 +216,31 @@ def ecs(op, pos, opt, q):
                 {"name": "backend", "image": "%s/acrodont-backend:%s" % (REGISTRY, r["tag"])},
                 {"name": "nginx", "image": "%s/acrodont-frontend:%s" % (REGISTRY, r["tag"])}]}}))
     elif op == "update-service":
+        if os.environ.get("FAKE_UPDATE_SERVICE_FAIL"):
+            fail("fake aws ecs update-service: failing as asked")
         if "--desired-count" in opt:
             write(path("ecs", "desired"), opt["--desired-count"])
-        out(opt["--service"])
+        if "--force-new-deployment" in opt:
+            # A restart is a new deployment, and the service's PRIMARY from here.
+            dep = "ecs-svc/%d" % count("deployments")
+            write(path("ecs", "deployment"), dep)
+            out(json.dumps({"service": {"serviceName": opt["--service"], "deployments": [
+                {"id": dep, "status": "PRIMARY", "rolloutState": "IN_PROGRESS", "taskDefinition": TD_ARN}]}}))
+        else:
+            out(opt["--service"])
+    elif op == "list-tasks":
+        # The service's tasks, as --output text prints their ARNs: one while
+        # the desired count is above 0; and, for FAKE_DRAINING_POLLS calls,
+        # a task told to stop that is still draining (lastStatus RUNNING).
+        desired = int(read(path("ecs", "desired"), "1").strip())
+        arns = []
+        if opt.get("--desired-status") == "STOPPED":
+            if count("draining_polls") <= int(os.environ.get("FAKE_DRAINING_POLLS", "0")):
+                write(path("tasks", "900.json"), json.dumps({"status": "RUNNING", "exit": None}))
+                arns.append("arn:aws:ecs:us-east-1:123456789012:task/acrodont/task900")
+        elif desired > 0:
+            arns.append("arn:aws:ecs:us-east-1:123456789012:task/acrodont/task901")
+        out("\t".join(arns))
     elif op == "run-task":
         run_task(opt)
     elif op == "describe-tasks":
@@ -252,6 +285,12 @@ TASKBIN["acrodont-master-psql"] = TASKBIN["psql"]
 
 
 def run_task(opt):
+    refused = os.environ.get("FAKE_RUN_TASK_FAIL")
+    if refused == "capacity":
+        out(json.dumps({"tasks": [], "failures": [{"reason": "RESOURCE:FARGATE", "detail": "Capacity is unavailable at this time."}]}))
+        return
+    if refused:
+        fail("An error occurred (ExpiredTokenException) when calling the RunTask operation: The security token included in the request is expired", 254)
     n = count("task_count")
     overrides = json.loads(opt.get("--overrides", "{}"))
     c = (overrides.get("containerOverrides") or [{}])[0]
@@ -355,15 +394,21 @@ def sns(op, pos, opt, q):
 def cloudwatch(op, pos, opt, q):
     if op == "describe-alarms":
         name = opt["--alarm-names"]
+        if name == "acrodont-no-drill-7d":
+            out({"missing": "None", "silent": "True\t0"}.get(os.environ.get("FAKE_DRILL_ALARM"), "True\t1"))
+            return
         out(read(path("alarm", name), "ALARM") if name == "acrodont-no-dump-36h" else "None")
     elif op == "set-alarm-state":
         write(path("alarm", opt["--alarm-name"]), opt["--state-value"])
 
 
 def task_pattern(family):
+    """infra/backups.tf's task_failed pattern by hand, without its clusterArn.
+    infra/tests/variables.tftest.hcl pins the real one's "$or" to this text."""
     return {"source": ["aws.ecs"], "detail-type": ["ECS Task State Change"],
             "detail": {"lastStatus": ["STOPPED"], "group": ["family:" + family],
-                       "containers": {"exitCode": [{"anything-but": 0}]}}}
+                       "$or": [{"containers": {"exitCode": [{"anything-but": 0}]}},
+                               {"stopCode": ["TaskFailedToStart"]}]}}
 
 
 RULES = {
@@ -391,6 +436,10 @@ def leaf(rule, v, present):
 def matches(pattern, event):
     """EventBridge's matching, as far as these rules use it."""
     for k, pv in pattern.items():
+        if k == "$or":
+            if not any(matches(alt, event) for alt in pv):
+                return False
+            continue
         present = isinstance(event, dict) and k in event
         ev = event.get(k) if present else None
         if isinstance(pv, dict):
@@ -412,6 +461,9 @@ def events(op, pos, opt, q):
         p = RULES[name]
         if os.environ.get("FAKE_RULE_BROKEN") == name:
             p = {"source": ["aws.ecs"]}
+        if os.environ.get("FAKE_RULE_EXIT_CODE_ONLY") == name:
+            p = json.loads(json.dumps(p))
+            p["detail"]["containers"] = p["detail"].pop("$or")[0]["containers"]
         out(json.dumps(p))
     elif op == "test-event-pattern":
         event = json.loads(opt["--event"])
@@ -459,6 +511,9 @@ def terraform(args):
         rc = int(os.environ.get("FAKE_APPLY_RC", "0"))
         if rc:
             sys.exit(rc)
+        # The service's desired count is Terraform's: an apply sets it back
+        # to prod.tfvars' (the variable's default, 1) after a change by hand.
+        write(path("ecs", "desired"), tfvar(tfvars, "desired_count", "1"))
         if not os.environ.get("FAKE_ROLLBACK"):
             write(path("ecs", "running.json"), json.dumps({
                 "tag": tfvar(tfvars, "image_tag"), "cpu": tfvar(tfvars, "task_cpu", "1024"),
@@ -483,7 +538,15 @@ def gh(args):
         out("[]")
         return
     status, conclusion = (spec.split() + [""])[:2]
-    out(json.dumps([{"status": status, "conclusion": conclusion, "url": "https://github.com/x/actions/runs/1"}]))
+    # A run list is asked for the fields it prints: the age is read only by a
+    # caller that asked for createdAt.
+    fields = args[args.index("--json") + 1].split(",") if "--json" in args else []
+    run = {"status": status, "conclusion": conclusion, "url": "https://github.com/x/actions/runs/1"}
+    if "createdAt" in fields:
+        hours = float(os.environ.get("FAKE_CI_SCHEDULED_AGE_HOURS", "5"))
+        made = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)
+        run["createdAt"] = made.strftime("%Y-%m-%dT%H:%M:%SZ")
+    out(json.dumps([run]))
 
 
 def docker(args):

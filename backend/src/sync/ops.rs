@@ -7,11 +7,13 @@ use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::prefs::{self, InputAction, InputKind};
 use super::{Effects, IncomingOp};
-use crate::cascade::order::{from_i64, questions_hash, shuffle, to_i64};
+use crate::cards;
+use crate::cascade::order::{from_i64, questions_hash, to_i64};
 use crate::cascade::rows::{Origin, Progression, QuizStatus};
+use crate::cascade::settings;
 use crate::cascade::rules::{self, CascadeState, FinishResult, Grade, NewQuiz, Opts, QuizState, Reason, SegmentResult};
+use crate::storage;
 
 pub enum OpError {
     Rejected(Reason),
@@ -37,9 +39,14 @@ pub struct Ctx {
     pub device: Uuid,
     pub seq: i64,
     pub cap: u32,
+    /// `MAX_STORAGE_BYTES_PER_USER`, where the account has no limit of its own.
+    pub storage_limit: u64,
     /// The transaction's `now()`, which is fixed for its length: device times
     /// are clamped to it plus five minutes without a round trip per operation.
     pub now: DateTime<Utc>,
+    /// One savepoint an operation, and each grade writing its cascade's row
+    /// itself: the plain way, which a batch falls back to (routes::apply_batch).
+    pub each: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -81,20 +88,15 @@ pub struct Loaded {
     pub updated_seq: i64,
     pub cursor_device_id: Option<Uuid>,
     pub cursor_moved_at: Option<DateTime<Utc>>,
-    pub options_seq: i64,
-    pub options_device_id: Uuid,
-    pub options_changed_at: DateTime<Utc>,
 }
 
 pub async fn load_quiz(conn: &mut PgConnection, user: Uuid, quiz_id: Uuid) -> Result<Loaded, OpError> {
     let r = sqlx::query!(
-        r#"SELECT q.cascade_id, q.level, q.origin AS "origin: Origin", q.segment_chain, q.segment_size,
-                  q.progression AS "progression: Progression", q.require_alphabetical, q.attempt, q.shuffle_seed,
+        r#"SELECT q.cascade_id, q.level, q.origin AS "origin: Origin", q.segment_chain, q.attempt, q.shuffle_seed,
                   q.question_count, q.correct_count, q.missed_count, q.cursor, q.cursor_device_id,
-                  q.cursor_moved_at, q.run_start, q.status AS "status: QuizStatus", q.updated_seq, q.options_seq,
-                  q.options_device_id, q.options_changed_at,
+                  q.cursor_moved_at, q.run_start, q.status AS "status: QuizStatus", q.updated_seq,
                   c.clear_threshold, c.segment_size AS c_segment_size, c.progression AS "c_progression: Progression",
-                  c.require_alphabetical AS c_require_alphabetical, c.depth, c.peak_depth,
+                  c.depth, c.peak_depth,
                   c.attempts_since_completion, c.trashed_at IS NOT NULL AS "trashed!"
            FROM quizzes q JOIN cascades c ON c.id = q.cascade_id
            WHERE q.id = $1 AND q.user_id = $2"#,
@@ -111,7 +113,6 @@ pub async fn load_quiz(conn: &mut PgConnection, user: Uuid, quiz_id: Uuid) -> Re
             level: r.level as u32,
             origin: r.origin,
             segment_chain: r.segment_chain,
-            opts: Opts { segment_size: r.segment_size as u32, progression: r.progression, require_alphabetical: r.require_alphabetical },
             attempt: r.attempt as u32,
             seed: from_i64(r.shuffle_seed),
             question_count: r.question_count as u32,
@@ -121,11 +122,7 @@ pub async fn load_quiz(conn: &mut PgConnection, user: Uuid, quiz_id: Uuid) -> Re
         },
         cascade: CascadeState {
             clear_threshold: r.clear_threshold as u32,
-            opts: Opts {
-                segment_size: r.c_segment_size as u32,
-                progression: r.c_progression,
-                require_alphabetical: r.c_require_alphabetical,
-            },
+            opts: Opts { segment_size: r.c_segment_size as u32, progression: r.c_progression },
             depth: r.depth as u32,
             peak_depth: r.peak_depth as u32,
             attempts_since_completion: r.attempts_since_completion as u32,
@@ -136,9 +133,6 @@ pub async fn load_quiz(conn: &mut PgConnection, user: Uuid, quiz_id: Uuid) -> Re
         updated_seq: r.updated_seq,
         cursor_device_id: r.cursor_device_id,
         cursor_moved_at: r.cursor_moved_at,
-        options_seq: r.options_seq,
-        options_device_id: r.options_device_id,
-        options_changed_at: r.options_changed_at,
     })
 }
 
@@ -174,31 +168,40 @@ async fn write_cascade(
     Ok(())
 }
 
-async fn quiz_questions(conn: &mut PgConnection, quiz: Uuid) -> Result<Vec<u32>, sqlx::Error> {
-    let v: Vec<i32> = sqlx::query_scalar!("SELECT question_idx FROM quiz_questions WHERE quiz_id = $1 ORDER BY question_idx", quiz)
-        .fetch_all(conn)
-        .await?;
-    Ok(v.into_iter().map(|i| i as u32).collect())
+/// The cascade rows of a run of applied grades, written once each: the
+/// latest of the grades' times against the row's own, and the request's
+/// sequence. That is what one `write_cascade` per grade left, since a grade
+/// changes nothing else on the row (its cascade is not in the Trash, and the
+/// depth and counters it would write back are the ones it read), at a five
+/// hundredth of the row versions and index entries in a full batch.
+///
+/// The caller writes these before any operation that is not a grade or a
+/// cursor move, and at the end of the batch, so every operation that reads or
+/// writes a cascade row finds it exactly as it would have. A cursor move
+/// touches only its quiz's row.
+pub async fn touch_cascades(conn: &mut PgConnection, ctx: &Ctx, touched: &mut Vec<(Uuid, DateTime<Utc>)>) -> Result<(), sqlx::Error> {
+    if touched.is_empty() {
+        return Ok(());
+    }
+    let (ids, ats): (Vec<Uuid>, Vec<DateTime<Utc>>) = touched.drain(..).unzip();
+    sqlx::query(
+        "UPDATE cascades c SET last_activity_at = greatest(c.last_activity_at, t.at), updated_seq = $3
+         FROM UNNEST($1::uuid[], $2::timestamptz[]) AS t(id, at)
+         WHERE c.id = t.id",
+    )
+    .bind(&ids)
+    .bind(&ats)
+    .bind(ctx.seq)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
-/// A new attempt in place: positions rewritten from the seed in one UPDATE …
-/// FROM UNNEST, grades cleared. Only the quiz row is stamped; other devices
-/// rebuild the order from the seed.
+/// A new attempt in place: grades cleared, and the new seed on the quiz row,
+/// from which every side computes the order. Only the quiz row is stamped.
 async fn reset_quiz(conn: &mut PgConnection, ctx: &Ctx, quiz: Uuid, attempt: u32, seed: u64, at: DateTime<Utc>) -> Result<Vec<u32>, sqlx::Error> {
-    let questions = quiz_questions(conn, quiz).await?;
-    let order = shuffle(&questions, seed);
-    let idx: Vec<i32> = order.iter().map(|&i| i as i32).collect();
-    let pos: Vec<i32> = (0..order.len() as i32).collect();
-    sqlx::query!(
-        "UPDATE quiz_questions q SET position = u.pos, grade = NULL, graded_at = NULL, graded_by_device_id = NULL
-         FROM UNNEST($2::int4[], $3::int4[]) AS u(idx, pos)
-         WHERE q.quiz_id = $1 AND q.question_idx = u.idx",
-        quiz,
-        &idx,
-        &pos,
-    )
-    .execute(&mut *conn)
-    .await?;
+    let questions = cards::members(conn, quiz).await?;
+    cards::reset(conn, quiz).await?;
     sqlx::query!(
         "UPDATE quizzes SET attempt = $2, shuffle_seed = $3, correct_count = 0, missed_count = 0, cursor = 0,
                             cursor_moved_at = $4, cursor_device_id = $5, run_start = 0, updated_seq = $6
@@ -231,12 +234,10 @@ async fn insert_quiz(
     let hash = questions_hash(&n.questions);
     sqlx::query!(
         "INSERT INTO quizzes (id, cascade_id, user_id, level, origin, origin_quiz_id, origin_attempt,
-                              origin_segment_end, segment_chain, segment_size, progression, require_alphabetical,
-                              options_changed_at, options_seq, options_device_id, shuffle_seed, questions_hash,
+                              origin_segment_end, segment_chain, shuffle_seed, questions_hash,
                               question_count, cursor_moved_at, cursor_device_id, created_seq, last_activity_at,
                               updated_seq)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $13, $15, $14,
-                 greatest(now(), $13), $14)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, greatest(now(), $13), $15)",
         id,
         cascade,
         ctx.user,
@@ -246,31 +247,18 @@ async fn insert_quiz(
         n.origin_attempt as i32,
         n.origin_segment_end.map(|e| e as i32),
         n.segment_chain,
-        n.opts.segment_size as i32,
-        n.opts.progression as Progression,
-        n.opts.require_alphabetical,
-        at,
-        ctx.seq,
-        ctx.device,
         to_i64(n.seed),
         to_i64(hash),
         count,
+        at,
+        ctx.device,
+        ctx.seq,
     )
     .execute(&mut *conn)
     .await?;
-    let order = shuffle(&n.questions, n.seed);
-    let idx: Vec<i32> = order.iter().map(|&i| i as i32).collect();
-    let pos: Vec<i32> = (0..count).collect();
-    sqlx::query!(
-        "INSERT INTO quiz_questions (quiz_id, question_idx, position, updated_seq)
-         SELECT $1, u.idx, u.pos, $4 FROM UNNEST($2::int4[], $3::int4[]) AS u(idx, pos)",
-        id,
-        &idx,
-        &pos,
-        ctx.seq,
-    )
-    .execute(conn)
-    .await?;
+    let mut idx = n.questions.clone();
+    idx.sort_unstable();
+    cards::insert(conn, id, &idx, false, ctx.seq).await?;
     Ok((count, hash))
 }
 
@@ -307,13 +295,14 @@ pub async fn apply(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpRes
         "purge_quiz" => purge_quiz(conn, ctx, op).await,
         "purge_cascade" => purge_cascade(conn, ctx, op).await,
         "set_cascade_options" => set_cascade_options(conn, ctx, op).await,
-        "set_quiz_options" => set_quiz_options(conn, ctx, op).await,
-        "set_preferences" => set_preferences(conn, ctx, op).await,
-        "set_bindings" => set_bindings(conn, ctx, op).await,
+        "set_cascade_settings" => set_cascade_settings(conn, ctx, op).await,
         _ => Err(OpError::Rejected(Reason::Invalid)),
     }
 }
 
+/// **Every rejection comes before the first write**, here and in
+/// `move_cursor`: a batch runs its grades and cursor moves under one shared
+/// savepoint and does not roll a rejected one back (routes::apply_batch).
 async fn grade(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpResult {
     let quiz = uuid_of(op, "quiz_id")?;
     let attempt = u32_of(op, "attempt")?;
@@ -324,21 +313,16 @@ async fn grade(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpResult 
     let l = load_quiz(conn, ctx.user, quiz).await?;
     rules::check_live(&l.cascade, &l.quiz)?;
     rules::check_attempt(&l.quiz, attempt, attempt_seed)?;
-    let row = sqlx::query!(
-        r#"SELECT grade AS "grade: Grade", graded_at, graded_by_device_id, updated_seq
-           FROM quiz_questions WHERE quiz_id = $1 AND question_idx = $2"#,
-        quiz,
-        idx as i32
-    )
-    .fetch_optional(&mut *conn)
-    .await?
-    .ok_or(OpError::Rejected(Reason::NotFound))?;
+    let (chunk, slot) = cards::chunk_of(conn, quiz, idx).await?.ok_or(OpError::Rejected(Reason::NotFound))?;
+    let row = chunk.card(slot);
+    // A stored grade's time is kept to the second, so of two grades in the
+    // same second the one that reaches the server later is the later one.
     let at = clamp(ctx, at);
     // The question is ungraded, or its grade is this device's, or the device
     // had seen it, or this change is later.
     let wins = row.grade.is_none()
-        || row.graded_by_device_id == Some(ctx.device)
-        || row.updated_seq <= op.seen_seq
+        || row.graded_by == Some(ctx.device)
+        || row.graded_seq.is_some_and(|s| s <= op.seen_seq)
         || row.graded_at.is_none_or(|t| at > t);
     if !wins {
         return Err(OpError::Rejected(Reason::Stale));
@@ -346,18 +330,7 @@ async fn grade(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpResult 
     let delta = |g: Option<Grade>, want: Grade| i32::from(g == Some(want));
     let dc = delta(Some(g), Grade::Correct) - delta(row.grade, Grade::Correct);
     let dm = delta(Some(g), Grade::Missed) - delta(row.grade, Grade::Missed);
-    sqlx::query!(
-        "UPDATE quiz_questions SET grade = $3, graded_at = $4, graded_by_device_id = $5, updated_seq = $6
-         WHERE quiz_id = $1 AND question_idx = $2",
-        quiz,
-        idx as i32,
-        g as Grade,
-        at,
-        ctx.device,
-        ctx.seq,
-    )
-    .execute(&mut *conn)
-    .await?;
+    cards::set_grade(conn, &chunk, slot, g, at, ctx.seq, ctx.device).await?;
     sqlx::query!(
         "UPDATE quizzes SET correct_count = correct_count + $2, missed_count = missed_count + $3,
                             last_activity_at = greatest(last_activity_at, $4), updated_seq = $5
@@ -370,10 +343,15 @@ async fn grade(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpResult 
     )
     .execute(&mut *conn)
     .await?;
-    write_cascade(conn, ctx, l.cascade_id, &l.cascade, Some(at)).await?;
-    Ok(Effects::default())
+    if ctx.each {
+        write_cascade(conn, ctx, l.cascade_id, &l.cascade, Some(at)).await?;
+        return Ok(Effects::default());
+    }
+    // The cascade's row is written by the batch, once: see `touch_cascades`.
+    Ok(Effects { touch: Some((l.cascade_id, at)), ..Effects::default() })
 }
 
+/// Every rejection comes before the write: see `grade`.
 async fn move_cursor(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpResult {
     let quiz = uuid_of(op, "quiz_id")?;
     let attempt = u32_of(op, "attempt")?;
@@ -383,7 +361,7 @@ async fn move_cursor(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpR
     let l = load_quiz(conn, ctx.user, quiz).await?;
     rules::check_live(&l.cascade, &l.quiz)?;
     rules::check_attempt(&l.quiz, attempt, attempt_seed)?;
-    rules::check_move_cursor(&l.quiz, position)?;
+    rules::check_move_cursor(&l.cascade, &l.quiz, position)?;
     let at = clamp(ctx, at);
     let wins = l.cursor_moved_at.is_none()
         || l.cursor_device_id == Some(ctx.device)
@@ -432,6 +410,17 @@ async fn record_attempt(
     Ok(())
 }
 
+/// The one bound on studying: an account past five times its storage limit
+/// finishes nothing that adds rows (`storage_limit`), until it has made room.
+/// The sync holds the user row's lock, so the figure is the one this batch's
+/// earlier operations left.
+async fn check_storage(conn: &mut PgConnection, ctx: &Ctx) -> Result<(), OpError> {
+    if storage::usage(conn, ctx.user, ctx.storage_limit).await?.refuses_finishes() {
+        return Err(OpError::Rejected(Reason::StorageLimit));
+    }
+    Ok(())
+}
+
 async fn finish(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpResult {
     let quiz = uuid_of(op, "quiz_id")?;
     let attempt = u32_of(op, "attempt")?;
@@ -448,18 +437,20 @@ async fn finish(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpResult
         return Err(OpError::Rejected(Reason::Ungraded));
     }
     id_free(conn, ctx.user, new_id).await?;
+    // After every other refusal, so each keeps its reason: this one says
+    // only that a finish the rules would take has no room.
+    check_storage(conn, ctx).await?;
     let at = clamp(ctx, at);
-    let misses: Vec<i32> = sqlx::query_scalar!(
-        "SELECT question_idx FROM quiz_questions WHERE quiz_id = $1 AND grade = 'missed' ORDER BY question_idx",
-        quiz
-    )
-    .fetch_all(&mut *conn)
-    .await?;
-    let misses: Vec<u32> = misses.into_iter().map(|i| i as u32).collect();
+    let misses: Vec<u32> =
+        cards::cards(conn, quiz).await?.into_iter().filter(|c| c.grade == Some(Grade::Missed)).map(|c| c.idx).collect();
     // The server's grades decide, and the quiz's own progression.
     let r = rules::finish(&mut l.cascade, &l.quiz, l.correct as u32, misses, seed);
     let outcome = r.outcome();
     record_attempt(conn, ctx, &l, outcome, at).await?;
+    // Studying never fails for storage (STORAGE_LIMIT_PLAN.md § S3): the
+    // attempt and any new level are counted, past the limit or not, up to
+    // the five times `check_storage` refused above.
+    let mut added = storage::attempt_bytes();
     let mut fx = Effects { outcome: Some(outcome.as_str().to_owned()), ..Default::default() };
     match &r {
         FinishResult::Finished { replacement, .. } => {
@@ -474,8 +465,11 @@ async fn finish(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpResult
             )
             .execute(&mut *conn)
             .await?;
+            // In the Trash it keeps its grades alone.
+            cards::strip(conn, quiz).await?;
             if let Some(n) = replacement {
                 let (c, h) = insert_quiz(conn, ctx, new_id, l.cascade_id, quiz, n, at).await?;
+                added += storage::level_bytes(c.into(), false);
                 fx.new_quiz_question_count = Some(c);
                 fx.new_quiz_questions_hash = Some(h);
             }
@@ -484,6 +478,7 @@ async fn finish(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpResult
             let qs = reset_quiz(conn, ctx, quiz, l.quiz.attempt + 1, *reset_seed, at).await?;
             let _ = qs;
             let (c, h) = insert_quiz(conn, ctx, new_id, l.cascade_id, quiz, new_level, at).await?;
+            added += storage::level_bytes(c.into(), false);
             fx.new_quiz_question_count = Some(c);
             fx.new_quiz_questions_hash = Some(h);
         }
@@ -499,6 +494,7 @@ async fn finish(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpResult
             .await?;
     }
     write_cascade(conn, ctx, l.cascade_id, &l.cascade, Some(at)).await?;
+    storage::add_to_cascade(conn, ctx.user, l.cascade_id, added, ctx.seq).await?;
     if matches!(r, FinishResult::Completed { .. }) {
         sqlx::query!("UPDATE cascades SET completed_at = now() WHERE id = $1", l.cascade_id).execute(&mut *conn).await?;
     }
@@ -517,7 +513,7 @@ async fn finish_segment(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> 
     rules::check_live(&l.cascade, &l.quiz)?;
     // PQ-013: the attempt and the duplicate before the depth.
     rules::check_attempt(&l.quiz, attempt, attempt_seed)?;
-    rules::check_segment_end(&l.quiz, end)?;
+    rules::check_segment_end(&l.cascade, &l.quiz, end)?;
     let duplicate = sqlx::query_scalar!(
         r#"SELECT EXISTS (SELECT 1 FROM quizzes WHERE origin = 'segment' AND origin_quiz_id = $1
                           AND origin_attempt = $2 AND origin_segment_end = $3) AS "d!""#,
@@ -532,32 +528,31 @@ async fn finish_segment(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> 
     }
     rules::check_deepest(&l.cascade, &l.quiz)?;
     rules::check_segment_past_cursor(&l.quiz, end)?;
-    let ungraded = sqlx::query_scalar!(
-        r#"SELECT count(*) AS "n!" FROM quiz_questions WHERE quiz_id = $1 AND position < $2 AND grade IS NULL"#,
-        quiz,
-        end as i32
-    )
-    .fetch_one(&mut *conn)
-    .await?;
-    if ungraded > 0 {
+    // Positions come from the attempt's seed.
+    let all = cards::cards(conn, quiz).await?;
+    let grades = cards::grades_by_idx(&all);
+    let played = cards::order(&all, l.quiz.seed);
+    let end_at = (end as usize).min(played.len());
+    if played[..end_at].iter().any(|i| grades[i].is_none()) {
         return Err(OpError::Rejected(Reason::Ungraded));
     }
     id_free(conn, ctx.user, new_id).await?;
     let at = clamp(ctx, at);
-    let run_misses: Vec<i32> = sqlx::query_scalar!(
-        "SELECT question_idx FROM quiz_questions WHERE quiz_id = $1 AND position >= $2 AND position < $3
-           AND grade = 'missed' ORDER BY question_idx",
-        quiz,
-        l.quiz.run_start as i32,
-        end as i32
-    )
-    .fetch_all(&mut *conn)
-    .await?;
-    let r = rules::finish_segment(&mut l.cascade, &l.quiz, run_misses.into_iter().map(|i| i as u32).collect(), end, seed);
+    let start = (l.quiz.run_start as usize).min(end_at);
+    let mut run_misses: Vec<u32> =
+        played[start..end_at].iter().copied().filter(|i| grades[i] == Some(Grade::Missed)).collect();
+    run_misses.sort_unstable();
+    let r = rules::finish_segment(&mut l.cascade, &l.quiz, run_misses, end, seed);
     let mut fx = Effects::default();
+    let mut added = 0;
     match &r {
         SegmentResult::Drilled(n) => {
+            // A run that makes a level adds rows, as a finish does; one that
+            // missed nothing adds none and is never refused. The savepoint
+            // takes back nothing: nothing is written before this.
+            check_storage(conn, ctx).await?;
             let (c, h) = insert_quiz(conn, ctx, new_id, l.cascade_id, quiz, n, at).await?;
+            added = storage::level_bytes(c.into(), false);
             fx.outcome = Some("drilled".into());
             fx.new_quiz_question_count = Some(c);
             fx.new_quiz_questions_hash = Some(h);
@@ -576,6 +571,7 @@ async fn finish_segment(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> 
     .execute(&mut *conn)
     .await?;
     write_cascade(conn, ctx, l.cascade_id, &l.cascade, Some(at)).await?;
+    storage::add_to_cascade(conn, ctx.user, l.cascade_id, added, ctx.seq).await?;
     Ok(fx)
 }
 
@@ -591,18 +587,12 @@ async fn restore_quiz(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> Op
     let r = rules::restore_quiz(&mut l.cascade, &l.quiz, seed);
     let qs = reset_quiz(conn, ctx, quiz, r.attempt, r.seed, at).await?;
     sqlx::query!(
-        "UPDATE quizzes SET status = 'active', cleared_at = NULL, level = $2, segment_size = $3, progression = $4,
-                            require_alphabetical = $5, options_changed_at = $6, options_seq = $7,
-                            options_device_id = $8, last_activity_at = greatest(last_activity_at, $6)
+        "UPDATE quizzes SET status = 'active', cleared_at = NULL, level = $2,
+                            last_activity_at = greatest(last_activity_at, $3)
          WHERE id = $1",
         quiz,
         r.level as i32,
-        r.opts.segment_size as i32,
-        r.opts.progression as Progression,
-        r.opts.require_alphabetical,
         at,
-        ctx.seq,
-        ctx.device,
     )
     .execute(&mut *conn)
     .await?;
@@ -615,6 +605,7 @@ async fn restore_quiz(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> Op
         outcome: None,
         new_quiz_question_count: Some(qs.len() as i32),
         new_quiz_questions_hash: Some(questions_hash(&qs)),
+        touch: None,
     })
 }
 
@@ -749,26 +740,30 @@ async fn purge_quiz(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpRe
     if l.quiz.active {
         return Err(OpError::Rejected(Reason::NotCleared));
     }
+    // What it frees: its level and its attempts, read before they go.
+    let freed: i64 = storage::quizzes_bytes(conn, &[quiz]).await?.iter().map(|(_, b)| b).sum();
     sqlx::query!("DELETE FROM quizzes WHERE id = $1", quiz).execute(&mut *conn).await?;
     tombstone(conn, ctx.user, "quiz", quiz, ctx.seq).await?;
+    storage::add_to_cascade(conn, ctx.user, l.cascade_id, -freed, ctx.seq).await?;
     Ok(Effects::default())
 }
 
-/// Deletes a cascade by id, table by table, with its spec, and writes
-/// tombstones for it and each of its quizzes. Shared with the purge task.
+/// Deletes a cascade by id, table by table, with its spec, writes
+/// tombstones for it and each of its quizzes, and takes what it held off the
+/// user's total. Shared with the purge task.
 pub async fn purge_cascade_rows(conn: &mut PgConnection, user: Uuid, id: Uuid, seq: i64) -> Result<u64, sqlx::Error> {
     let quizzes: Vec<Uuid> = sqlx::query_scalar!("SELECT id FROM quizzes WHERE cascade_id = $1", id)
         .fetch_all(&mut *conn)
         .await?;
     sqlx::query!("DELETE FROM quiz_attempts WHERE quiz_id = ANY($1)", &quizzes).execute(&mut *conn).await?;
-    sqlx::query!("DELETE FROM quiz_questions WHERE quiz_id = ANY($1)", &quizzes).execute(&mut *conn).await?;
+    cards::delete(conn, &quizzes).await?;
     sqlx::query!("UPDATE quizzes SET origin_quiz_id = NULL WHERE cascade_id = $1", id).execute(&mut *conn).await?;
     sqlx::query!("DELETE FROM quizzes WHERE cascade_id = $1", id).execute(&mut *conn).await?;
-    sqlx::query!("DELETE FROM cascade_questions WHERE cascade_id = $1", id).execute(&mut *conn).await?;
-    let spec = sqlx::query_scalar!("DELETE FROM cascades WHERE id = $1 RETURNING spec_id", id)
+    let gone = sqlx::query!("DELETE FROM cascades WHERE id = $1 RETURNING spec_id, storage_bytes", id)
         .fetch_one(&mut *conn)
         .await?;
-    sqlx::query!("DELETE FROM search_specs WHERE id = $1", spec).execute(&mut *conn).await?;
+    sqlx::query!("DELETE FROM search_specs WHERE id = $1", gone.spec_id).execute(&mut *conn).await?;
+    storage::add_to_user(conn, user, -gone.storage_bytes).await?;
     sqlx::query!(
         "INSERT INTO sync_tombstones (user_id, entity, entity_id, seq)
          SELECT $1, 'quiz', q, $3 FROM UNNEST($2::uuid[]) AS q
@@ -796,7 +791,6 @@ async fn purge_cascade(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> O
 struct OptionFields {
     segment_size: Option<u32>,
     progression: Option<Progression>,
-    require_alphabetical: Option<bool>,
 }
 
 /// The carried option fields, every value in range or `invalid`.
@@ -809,11 +803,7 @@ fn option_fields(op: &IncomingOp, cap: u32) -> Result<OptionFields, OpError> {
         None => None,
         Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| OpError::Rejected(Reason::Invalid))?),
     };
-    let require_alphabetical = match op.body.get("require_alphabetical") {
-        None => None,
-        Some(v) => Some(v.as_bool().ok_or(Reason::Invalid)?),
-    };
-    Ok(OptionFields { segment_size, progression, require_alphabetical })
+    Ok(OptionFields { segment_size, progression })
 }
 
 /// Latest wins whole: this device's own change, or one made after seeing
@@ -836,157 +826,54 @@ async fn set_cascade_options(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp
         None => None,
         Some(v) => Some(rules::check_clear_threshold(v.as_i64().ok_or(Reason::Invalid)?)?),
     };
-    // Flashcard or typed, the cascade's alone like the threshold.
-    let answer_mode: Option<prefs::AnswerMode> = match op.body.get("answer_mode") {
-        None => None,
-        Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| OpError::Rejected(Reason::Invalid))?),
-    };
+    // A cascade's settings are `set_cascade_settings`, merged per setting.
+    if op.body.get("settings").is_some() {
+        return Err(OpError::Rejected(Reason::Invalid));
+    }
     let at = clamp(ctx, at);
     if !options_win(ctx, op, c.options_device_id, c.options_seq, c.options_changed_at, at) {
         return Err(OpError::Rejected(Reason::Stale));
     }
     sqlx::query!(
         "UPDATE cascades SET segment_size = coalesce($2, segment_size), progression = coalesce($3, progression),
-                             require_alphabetical = coalesce($4, require_alphabetical), options_changed_at = $5,
-                             options_seq = $6, options_device_id = $7, updated_seq = $6,
-                             clear_threshold = coalesce($8, clear_threshold),
-                             answer_mode = coalesce($9, answer_mode)
+                             options_changed_at = $4, options_seq = $5, options_device_id = $6, updated_seq = $5,
+                             clear_threshold = coalesce($7, clear_threshold)
          WHERE id = $1",
         id,
         f.segment_size.map(|s| s as i32),
         f.progression as Option<Progression>,
-        f.require_alphabetical,
         at,
         ctx.seq,
         ctx.device,
         threshold.map(|t| t as i16),
-        answer_mode as Option<prefs::AnswerMode>,
     )
     .execute(conn)
     .await?;
     Ok(Effects::default())
 }
 
-async fn set_quiz_options(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpResult {
-    let quiz = uuid_of(op, "quiz_id")?;
-    let at = at_of(op)?;
-    let l = load_quiz(conn, ctx.user, quiz).await?;
-    rules::check_live(&l.cascade, &l.quiz)?;
-    let f = option_fields(op, ctx.cap)?;
-    rules::check_quiz_option_fields(&l.quiz, f.progression.is_some(), f.segment_size.is_some())?;
-    let at = clamp(ctx, at);
-    if !options_win(ctx, op, l.options_device_id, l.options_seq, l.options_changed_at, at) {
-        return Err(OpError::Rejected(Reason::Stale));
+/// Changes made for this cascade on all devices (PLAN.md § Settings → Where a
+/// setting applies): its `settings` object of name to value, null meaning the
+/// default. Each is merged into the cascade's own per setting, the later `at`
+/// winning, so two devices changing different settings offline both keep
+/// theirs, and the same setting ends at the last change.
+async fn set_cascade_settings(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpResult {
+    let id = uuid_of(op, "cascade_id")?;
+    let at = clamp(ctx, at_of(op)?);
+    let c = load_cascade(conn, ctx.user, id).await?;
+    if c.trashed {
+        return Err(OpError::Rejected(Reason::Trashed));
     }
-    sqlx::query!(
-        "UPDATE quizzes SET segment_size = coalesce($2, segment_size), progression = coalesce($3, progression),
-                            require_alphabetical = coalesce($4, require_alphabetical), options_changed_at = $5,
-                            options_seq = $6, options_device_id = $7, updated_seq = $6
-         WHERE id = $1",
-        quiz,
-        f.segment_size.map(|s| s as i32),
-        f.progression as Option<Progression>,
-        f.require_alphabetical,
-        at,
-        ctx.seq,
-        ctx.device,
-    )
-    .execute(conn)
-    .await?;
-    Ok(Effects::default())
-}
-
-async fn set_preferences(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpResult {
-    let at = at_of(op)?;
-    let mut fields = op.body.as_object().cloned().unwrap_or_default();
-    for k in ["id", "device_seq", "seen_seq", "at", "type"] {
-        fields.remove(k);
-    }
-    let p = prefs::parse_preferences(&fields, ctx.cap)?;
-    let row = sqlx::query!(
-        "SELECT changed_at, changed_by_device_id, updated_seq FROM user_preferences WHERE user_id = $1 FOR UPDATE",
-        ctx.user
-    )
-    .fetch_one(&mut *conn)
-    .await?;
-    let at = clamp(ctx, at);
-    let wins = row.changed_by_device_id == Some(ctx.device) || row.updated_seq <= op.seen_seq || at > row.changed_at;
-    if !wins {
-        return Err(OpError::Rejected(Reason::Stale));
-    }
-    sqlx::query!(
-        "UPDATE user_preferences SET
-            default_clear_threshold = coalesce($2, default_clear_threshold),
-            leave_value_decimals = coalesce($3, leave_value_decimals),
-            anagram_show_definitions = coalesce($4, anagram_show_definitions),
-            anagram_show_hooks = coalesce($5, anagram_show_hooks),
-            anagram_answer_mode = coalesce($6, anagram_answer_mode),
-            default_segment_size = coalesce($7, default_segment_size),
-            default_progression = coalesce($8, default_progression),
-            default_require_alphabetical = coalesce($9, default_require_alphabetical),
-            changed_at = $10, changed_by_device_id = $11, updated_seq = $12,
-            reveal_correct = coalesce($13, reveal_correct)
-         WHERE user_id = $1",
-        ctx.user,
-        p.default_clear_threshold,
-        p.leave_value_decimals,
-        p.anagram_show_definitions,
-        p.anagram_show_hooks,
-        p.anagram_answer_mode as Option<prefs::AnswerMode>,
-        p.default_segment_size,
-        p.default_progression as Option<Progression>,
-        p.default_require_alphabetical,
-        at,
-        ctx.device,
-        ctx.seq,
-        p.reveal_correct,
-    )
-    .execute(conn)
-    .await?;
-    Ok(Effects::default())
-}
-
-async fn set_bindings(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpResult {
-    let at = at_of(op)?;
-    let list = prefs::validate_bindings(field(op, "bindings")?)?;
-    let row = sqlx::query!(
-        "SELECT bindings_changed_at, bindings_device_id, updated_seq FROM user_preferences WHERE user_id = $1 FOR UPDATE",
-        ctx.user
-    )
-    .fetch_one(&mut *conn)
-    .await?;
-    let at = clamp(ctx, at);
-    let wins = row.bindings_device_id == Some(ctx.device) || row.updated_seq <= op.seen_seq || at > row.bindings_changed_at;
-    if !wins {
-        return Err(OpError::Rejected(Reason::Stale));
-    }
-    sqlx::query!("DELETE FROM user_input_bindings WHERE user_id = $1", ctx.user).execute(&mut *conn).await?;
-    let mut slots = std::collections::HashMap::<InputAction, i16>::new();
-    for b in &list {
-        let slot = slots.entry(b.action).or_insert(0);
-        sqlx::query!(
-            "INSERT INTO user_input_bindings (user_id, action, slot, kind, code, ctrl, shift, alt, meta)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-            ctx.user,
-            b.action as InputAction,
-            *slot,
-            b.kind as InputKind,
-            b.code,
-            b.ctrl,
-            b.shift,
-            b.alt,
-            b.meta,
-        )
-        .execute(&mut *conn)
+    let changes = settings::changes_of(&op.body, at)?;
+    let current = sqlx::query_scalar!(r#"SELECT settings::text AS "settings!" FROM cascades WHERE id = $1 FOR UPDATE"#, id)
+        .fetch_one(&mut *conn)
         .await?;
-        *slot += 1;
-    }
+    let merged = settings::merge(&current, &changes)?;
     sqlx::query!(
-        "UPDATE user_preferences SET bindings_changed_at = $2, bindings_device_id = $3, updated_seq = $4 WHERE user_id = $1",
-        ctx.user,
-        at,
-        ctx.device,
-        ctx.seq
+        "UPDATE cascades SET settings = $2::text::jsonb, updated_seq = $3 WHERE id = $1",
+        id,
+        merged,
+        ctx.seq,
     )
     .execute(conn)
     .await?;

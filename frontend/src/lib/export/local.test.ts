@@ -25,7 +25,7 @@ async function setup(quizType = 'anagram', count = 3) {
 	db = await openUserDb('u');
 	await initMeta(db, 'u', 'u');
 	const idx = Array.from({ length: count }, (_, i) => i);
-	const opts = { segment_size: 0, progression: 'ladder', require_alphabetical: false };
+	const opts = { segment_size: 0, progression: 'ladder' };
 	await storeCreated(db, {
 		cascade: {
 			id: C, name: 'Sevens', quiz_type: quizType, lexicon: 'EN', letter_distribution: 'english', clear_threshold: 80, ...opts,
@@ -82,6 +82,13 @@ describe('exports built on the device', () => {
 		expect(await localInput(db, c, quiz)).toEqual({ missing: 'rows' });
 		await db.put('quiz_questions', { quiz_id: Q, question_idx: 7, cascade_id: C, position: 2, grade: null, graded_at: null, seq: 1 });
 		expect(await localInput(db, c, quiz)).toEqual({ missing: 'rows' });
+	});
+
+	it('go to the server for a quiz the device no longer holds', async () => {
+		const c = await setup();
+		const gone: DeviceChoices = { ...base, scope: 'quiz', quiz_id: 'a9000000-0000-4000-8000-000000000000' };
+		expect(await localInput(db, c, gone)).toEqual({ missing: 'rows' });
+		expect(await localInput(db, c, { ...gone, quiz_id: undefined })).toEqual({ missing: 'rows' });
 	});
 
 	it('write a leave value at the chosen decimals with no plus sign', async () => {

@@ -4,7 +4,9 @@
 // server does, and pulls exactly the rows changed since the cursor, in table
 // order, paged by total rows with the ceiling fixed by the first page
 // (PLAN.md § The sync cycle). The server itself is tested in backend/tests.
+import { finishesRefused, levelBytes, STORAGE_COSTS } from '$lib/cascades/storage';
 import { questionsHash, toI64, fromI64 } from '$lib/cascade/order';
+import { mergeCascadeSettings } from '$lib/cascade/settings';
 import { Rejected, type Grade, type Progression } from '$lib/cascade/rules';
 import { positionsOf, SimCascade, type Op, type SimQuiz } from '$lib/cascade/sim';
 import type { QuestionGroup, Reply, SyncRequest, SyncResult, Tombstone, WireRow } from '../protocol';
@@ -23,9 +25,6 @@ interface QuizMeta {
 	cursor_at: string | null;
 	cursor_device: string | null;
 	cursor_seq: number;
-	options_at: string;
-	options_seq: number;
-	options_device: string;
 	questions: Map<number, QMeta>;
 	/** Every grade as (seq, idx), in sequence order: an incremental pull reads only its recent end. */
 	log: [number, number][];
@@ -55,7 +54,8 @@ interface CascadeEntry {
 	options_at: string;
 	options_seq: number;
 	options_device: string;
-	answer_mode: 'flashcard' | 'typed';
+	/** The cascade's own settings, which the cascade rules never read. */
+	settings: Record<string, unknown>;
 	quizzes: Map<string, QuizMeta>;
 }
 
@@ -80,10 +80,6 @@ export class FakeServer {
 	attempts: AttemptMeta[] = [];
 	tombstones: (Tombstone & { seqn: number })[] = [];
 	records = new Map<string, SyncResult>();
-	prefsSeq = 1;
-	prefsAt = T0;
-	prefsDevice = '';
-	prefs: Record<string, unknown> = {};
 	/** Every request, for assertions. */
 	log: SyncRequest[] = [];
 	/** Replies to force before normal handling, e.g. a 503. */
@@ -99,7 +95,7 @@ export class FakeServer {
 
 	create(c: NewCascade): { cascade: WireRow; source_quiz: WireRow; sync_seq: string } {
 		const seq = ++this.seq;
-		const opts = { segment_size: c.segment_size ?? 0, progression: c.progression ?? 'ladder', require_alphabetical: false };
+		const opts = { segment_size: c.segment_size ?? 0, progression: c.progression ?? 'ladder' };
 		const sim = new SimCascade(c.threshold ?? 80, opts, c.count, c.source_id, c.seed ?? 0x8000_0000_0000_1234n);
 		const e: CascadeEntry = {
 			id: c.id,
@@ -112,7 +108,7 @@ export class FakeServer {
 			options_at: T0,
 			options_seq: seq,
 			options_device: 'server',
-			answer_mode: 'flashcard',
+			settings: {},
 			quizzes: new Map()
 		};
 		this.cascades.set(c.id, e);
@@ -136,8 +132,13 @@ export class FakeServer {
 			clear_threshold: s.clear_threshold,
 			segment_size: s.opts.segment_size,
 			progression: s.opts.progression,
-			require_alphabetical: s.opts.require_alphabetical,
-			answer_mode: e.answer_mode,
+			settings: e.settings,
+			// The server's count, from the same per-row costs: the questions and each level's rows.
+			storage_bytes: String(
+				STORAGE_COSTS.cascade_row +
+					[...e.sim.quizzes.values()].reduce((n, q) => n + levelBytes(q.state.question_count, q.state.origin === 'source'), 0) +
+					count * STORAGE_COSTS.question
+			),
 			options_changed_at: e.options_at,
 			options_seq: String(e.options_seq),
 			options_device_id: e.options_device,
@@ -168,12 +169,6 @@ export class FakeServer {
 			origin_segment_end: q.origin_segment_end,
 			status: q.state.active ? 'active' : 'cleared',
 			segment_chain: q.state.segment_chain,
-			segment_size: q.state.opts.segment_size,
-			progression: q.state.opts.progression,
-			require_alphabetical: q.state.opts.require_alphabetical,
-			options_changed_at: m.options_at,
-			options_seq: String(m.options_seq),
-			options_device_id: m.options_device,
 			attempt: q.state.attempt,
 			shuffle_seed: fromI64(toI64(q.state.seed)).toString(),
 			questions_hash: questionsHash(q.questions).toString(),
@@ -194,7 +189,8 @@ export class FakeServer {
 
 	/** Stamps every row an operation changed with `seq`. */
 	private track(e: CascadeEntry, seq: number, at: string, device: string, only?: string) {
-		const snap = JSON.stringify({ ...e.sim.state, t: e.trashed_at });
+		// The cascade row changes with its rules state, the Trash, and the settings the rules never read.
+		const snap = JSON.stringify({ ...e.sim.state, t: e.trashed_at, s: e.settings });
 		if (snap !== e.snapshot) {
 			e.snapshot = snap;
 			e.updated_seq = seq;
@@ -214,9 +210,6 @@ export class FakeServer {
 					cursor_at: null,
 					cursor_device: null,
 					cursor_seq: 0,
-					options_at: at,
-					options_seq: seq,
-					options_device: device,
 					questions: new Map(),
 					log: []
 				};
@@ -259,8 +252,16 @@ export class FakeServer {
 		if (req.cursor !== null && req.cursor < this.floor) {
 			return { status: 200, body: { results, sync_seq: String(seq), resync_required: true }, retryAfter: null };
 		}
-		const body = { ...this.page({ cur: req.cursor, ceil: seq, qrf: req.question_rows_for, after: 0 }), results };
+		const body = { ...this.page({ cur: req.cursor, ceil: seq, qrf: req.question_rows_for, after: 0 }), results, storage: this.storage() };
 		return { status: 200, body, retryAfter: null };
+	}
+
+	/** The account's storage as every response reports it: each cascade's figure, summed. */
+	storageLimit = 10_000_000;
+	storage() {
+		let used = 0;
+		for (const e of this.cascades.values()) used += Number(this.cascadeRow(e).storage_bytes);
+		return { used, limit: this.storageLimit };
 	}
 
 	private apply(w: Record<string, unknown>, device: string, seq: number): SyncResult {
@@ -287,17 +288,6 @@ export class FakeServer {
 
 	private applyOp(w: Record<string, unknown>, device: string, seq: number): Partial<SyncResult> {
 		const type = w.type as string;
-		if (type === 'set_preferences' || type === 'set_bindings') {
-			const seen = w.seen_seq as number;
-			if (this.prefsDevice !== device && this.prefsSeq > seen && !((w.at as string) > this.prefsAt)) {
-				throw new Rejected('stale');
-			}
-			Object.assign(this.prefs, w);
-			this.prefsSeq = seq;
-			this.prefsAt = w.at as string;
-			this.prefsDevice = device;
-			return {};
-		}
 		const e = this.entryOf(w);
 		const at = w.at as string;
 		const seen = w.seen_seq as number;
@@ -321,12 +311,27 @@ export class FakeServer {
 			this.cascades.delete(e.id);
 			return r as Partial<SyncResult>;
 		}
+		// A cascade's options: latest wins whole, as on the server (§ Conflicts).
+		if (type === 'set_cascade_options' && !(e.options_device === device || e.options_seq <= seen || at > e.options_at)) {
+			throw new Rejected('stale');
+		}
+		// The one bound on studying (§ Storage limit): past five times the limit a
+		// finish is refused. The server checks it after the rules, so a finish
+		// they refuse keeps their reason; this stand-in checks it first, which
+		// differs only for a finish refused twice over.
+		if (type === 'finish' && finishesRefused(this.storage().used, this.storageLimit)) throw new Rejected('storage_limit');
+		// A cascade's settings: merged per setting, the later change winning, as on the server.
+		if (type === 'set_cascade_settings') {
+			if (e.sim.state.trashed) throw new Rejected('trashed');
+			e.settings = mergeCascadeSettings(e.settings, w.settings, at);
+			this.track(e, seq, at, device, undefined);
+			return {};
+		}
 		const before = new Set(e.sim.quizzes.keys());
 		const r = e.sim.apply(op as unknown as Op);
 		if (type === 'trash_cascade') e.trashed_at = at;
 		if (type === 'restore_cascade' || (type === 'restore_quiz' && !e.sim.state.trashed)) e.trashed_at = null;
 		if (type === 'set_cascade_options') {
-			if (w.answer_mode !== undefined) e.answer_mode = w.answer_mode as 'flashcard' | 'typed';
 			e.options_at = at;
 			e.options_seq = seq;
 			e.options_device = device;
@@ -341,7 +346,6 @@ export class FakeServer {
 			e.updated_seq = seq;
 		}
 		if (type === 'move_cursor' && m) Object.assign(m, { cursor_at: at, cursor_device: device, cursor_seq: seq });
-		if (type === 'set_quiz_options' && m) Object.assign(m, { options_at: at, options_seq: seq, options_device: device });
 		if (type === 'purge_quiz') {
 			e.quizzes.delete(w.quiz_id as string);
 			this.tombstones.push({ entity: 'quiz', entity_id: w.quiz_id as string, seq: String(seq), seqn: seq });
@@ -422,7 +426,6 @@ export class FakeServer {
 				items.push({ table: 'q', row: { quiz_id: q.id, idx, grade: g, graded_at: qm.graded_at, seq: qm.seq }, n: 1 });
 			}
 		}
-		if (inRange(this.prefsSeq)) items.push({ table: 'preferences', row: { updated_seq: String(this.prefsSeq) }, n: 1 });
 		if (t.cur !== null) {
 			for (const tb of this.tombstones) {
 				if (inRange(tb.seqn)) items.push({ table: 'tombstones', row: { entity: tb.entity, entity_id: tb.entity_id, seq: tb.seq }, n: 1 });
@@ -452,29 +455,6 @@ export class FakeServer {
 				g.grade.push(r.grade);
 				g.graded_at.push(r.graded_at);
 				if (r.seq < Number(g.min_updated_seq)) g.min_updated_seq = String(r.seq);
-			} else if (it.table === 'preferences') {
-				changes.preferences = {
-					default_clear_threshold: 80,
-					leave_value_decimals: 1,
-					anagram_show_definitions: true,
-					anagram_show_hooks: true,
-					anagram_answer_mode: 'flashcard',
-					default_segment_size: 0,
-					default_progression: 'ladder',
-					default_require_alphabetical: false,
-					reveal_correct: true,
-					...Object.fromEntries(
-						Object.entries(this.prefs).filter(
-							([k]) => k.startsWith('default_') || k.startsWith('leave_') || k.startsWith('anagram_') || k === 'reveal_correct'
-						)
-					),
-					changed_at: this.prefsAt,
-					changed_by_device_id: this.prefsDevice || null,
-					bindings_changed_at: T0,
-					bindings_device_id: null,
-					updated_seq: String(this.prefsSeq),
-					bindings: []
-				};
 			} else {
 				(changes[it.table] as WireRow[]).push(it.row);
 			}
@@ -526,7 +506,7 @@ export class FakeServer {
 		return k.keys.map((key, i) => ({
 			idx: from + i,
 			key,
-			answer: [{ word: `WORD${from + i}`, ...(hooks ? { front_hooks: 'S' } : {}), ...(definitions ? { definition: 'a word' } : {}) }]
+			answer: [{ word: `WORD${from + i}`, ...(hooks ? { probability_order: from + i + 1, front_hooks: 'S' } : {}), ...(definitions ? { definition: 'a word' } : {}) }]
 		}));
 	}
 

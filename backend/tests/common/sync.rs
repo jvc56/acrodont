@@ -10,9 +10,9 @@ use acrodont::cascade::order::{questions_hash, shuffle, to_i64};
 use super::{Client, TestApp, TestResponse};
 
 /// PLAN.md § The sync cycle: the fixed rejection vocabulary.
-pub const REASONS: [&str; 14] = [
+pub const REASONS: [&str; 15] = [
     "not_found", "trashed", "not_active", "not_deepest", "stale_attempt", "ungraded", "bad_segment",
-    "duplicate_segment", "stale", "not_cleared", "not_trashed", "bad_cursor", "invalid", "error",
+    "duplicate_segment", "stale", "not_cleared", "not_trashed", "bad_cursor", "storage_limit", "invalid", "error",
 ];
 
 /// One device of a user: its own id, sync cursor and device_seq.
@@ -66,7 +66,20 @@ impl<'a> Device<'a> {
     }
 
     pub async fn raw_sync(&mut self, body: Value) -> TestResponse {
-        self.client.post("/api/sync", body).await
+        let r = self.client.post("/api/sync", body).await;
+        if r.status == StatusCode::OK || r.status == StatusCode::UPGRADE_REQUIRED {
+            // STORAGE_LIMIT_PLAN.md § S1: every response, every page and every
+            // resync included, carries the account's storage against its limit.
+            let s = &r.json()["storage"];
+            assert!(s["used"].is_i64() && s["limit"].is_i64(), "storage on every sync response: {s}");
+            // So do the account's settings for all cascades on all devices, its
+            // presets' version and the server's time (PLAN.md § Settings).
+            let b = r.json();
+            assert!(b["settings"].is_object(), "settings on every sync response");
+            assert!(b["presets_version"].is_string(), "presets_version on every sync response");
+            assert!(b["server_time"].as_str().is_some_and(|t| t.parse::<chrono::DateTime<chrono::Utc>>().is_ok()), "server_time");
+        }
+        r
     }
 
     /// One request; advances the cursor when the pull is complete.
@@ -147,8 +160,9 @@ pub async fn tiny_lexicon(app: &TestApp) -> i16 {
     .fetch_one(app.db())
     .await
     .unwrap();
-    sqlx::query("INSERT INTO lexicon_words (lexicon_id, word, playability, definition) VALUES ($1, 'A', 1, 'a')")
+    sqlx::query("INSERT INTO lexicon_words (lexicon_id, words) VALUES ($1, $2)")
         .bind(l)
+        .bind(acrodont::catalog::store::pack_words([("A", 1.0, "a")].into_iter()).unwrap())
         .execute(app.db())
         .await
         .unwrap();
@@ -160,7 +174,6 @@ pub struct Setup {
     pub threshold: i16,
     pub segment_size: i32,
     pub progression: &'static str,
-    pub require_alphabetical: bool,
     pub source_seed: u64,
     pub cascade_id: Uuid,
     pub source_id: Uuid,
@@ -173,7 +186,6 @@ impl Setup {
             threshold: 80,
             segment_size: 0,
             progression: "ladder",
-            require_alphabetical: false,
             source_seed: 0x8000_0000_0000_1234,
             cascade_id: Uuid::new_v4(),
             source_id: Uuid::new_v4(),
@@ -204,10 +216,11 @@ pub async fn insert_cascade(app: &TestApp, user: Uuid, s: &Setup) {
     let device = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO cascades (id, user_id, name, quiz_type, lexicon_id, spec_id, clear_threshold, segment_size,
-                               progression, require_alphabetical, options_changed_at, options_seq, options_device_id,
-                               question_count, depth, updated_seq)
-         VALUES ($1, $2, 'test', 'anagram', $3, $4, $5, $6, $7::quiz_progression, $8, now() - interval '1 day', $9, $10,
-                 $11, 1, $9)",
+                               progression, options_changed_at, options_seq, options_device_id,
+                               question_count, depth, updated_seq, storage_bytes, question_keys)
+         VALUES ($1, $2, 'test ' || gen_random_uuid(), 'anagram', $3, $4, $5, $6, $7::quiz_progression, now() - interval '1 day', $8, $9,
+                 $10, 1, $8, 0, (SELECT string_agg(format('K%s', lpad(g::text, 6, '0')) || E'\n', '' ORDER BY g)
+                                 FROM generate_series(0, $10 - 1) AS g))",
     )
     .bind(s.cascade_id)
     .bind(user)
@@ -216,66 +229,109 @@ pub async fn insert_cascade(app: &TestApp, user: Uuid, s: &Setup) {
     .bind(s.threshold)
     .bind(s.segment_size)
     .bind(s.progression)
-    .bind(s.require_alphabetical)
     .bind(seq)
     .bind(device)
     .bind(s.count)
     .execute(&mut *tx)
     .await
     .unwrap();
-    let idx: Vec<i32> = (0..s.count).collect();
-    let keys: Vec<String> = idx.iter().map(|i| format!("K{i:06}")).collect();
-    sqlx::query("INSERT INTO cascade_questions (cascade_id, idx, question_key) SELECT $1, * FROM UNNEST($2::int4[], $3::text[])")
-        .bind(s.cascade_id)
-        .bind(&idx)
-        .bind(&keys)
-        .execute(&mut *tx)
-        .await
-        .unwrap();
     let all: Vec<u32> = (0..s.count as u32).collect();
     sqlx::query(
-        "INSERT INTO quizzes (id, cascade_id, user_id, level, origin, segment_size, progression, require_alphabetical,
-                              options_changed_at, options_seq, options_device_id, shuffle_seed, questions_hash,
+        "INSERT INTO quizzes (id, cascade_id, user_id, level, origin, shuffle_seed, questions_hash,
                               question_count, created_seq, updated_seq)
-         VALUES ($1, $2, $3, 1, 'source', $4, $5::quiz_progression, $6, now() - interval '1 day', $7, $8, $9, $10, $11, $7, $7)",
+         VALUES ($1, $2, $3, 1, 'source', $4, $5, $6, $7, $7)",
     )
     .bind(s.source_id)
     .bind(s.cascade_id)
     .bind(user)
-    .bind(s.segment_size)
-    .bind(s.progression)
-    .bind(s.require_alphabetical)
-    .bind(seq)
-    .bind(device)
     .bind(to_i64(s.source_seed))
     .bind(to_i64(questions_hash(&all)))
     .bind(s.count)
-    .execute(&mut *tx)
-    .await
-    .unwrap();
-    let order: Vec<i32> = shuffle(&all, s.source_seed).into_iter().map(|i| i as i32).collect();
-    let pos: Vec<i32> = (0..s.count).collect();
-    sqlx::query(
-        "INSERT INTO quiz_questions (quiz_id, question_idx, position, updated_seq)
-         SELECT $1, u.i, u.p, $4 FROM UNNEST($2::int4[], $3::int4[]) AS u(i, p)",
-    )
-    .bind(s.source_id)
-    .bind(&order)
-    .bind(&pos)
     .bind(seq)
     .execute(&mut *tx)
     .await
     .unwrap();
+    acrodont::cards::insert(&mut tx, s.source_id, &all, true, seq).await.unwrap();
     tx.commit().await.unwrap();
+    account(app, s.cascade_id).await;
 }
 
-/// The positions of a quiz, from the database.
-pub async fn positions(app: &TestApp, quiz: Uuid) -> Vec<i32> {
-    sqlx::query_scalar("SELECT question_idx FROM quiz_questions WHERE quiz_id = $1 ORDER BY position")
-        .bind(quiz)
-        .fetch_all(app.db())
+/// Sets a cascade written straight to the database to the storage its rows
+/// hold, by the server's own formula, and its user's total with it, as the
+/// server would have kept them.
+pub async fn account(app: &TestApp, cascade: Uuid) {
+    let mut conn = app.db().acquire().await.unwrap();
+    let measured = acrodont::storage::measure_cascade(&mut conn, cascade).await.unwrap();
+    sqlx::query(
+        "WITH c AS (SELECT user_id, storage_bytes FROM cascades WHERE id = $1),
+              u AS (UPDATE users SET storage_bytes = users.storage_bytes + $2 - c.storage_bytes FROM c WHERE users.id = c.user_id)
+         UPDATE cascades SET storage_bytes = $2 WHERE id = $1",
+    )
+    .bind(cascade)
+    .bind(measured)
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+}
+
+/// The account's storage invariants: each cascade's figure is what its rows
+/// hold by the formula, and the user's total is the sum of its cascades' and
+/// saved searches'. Returns the total.
+pub async fn assert_storage_consistent(app: &TestApp, user: Uuid) -> i64 {
+    let mut conn = app.db().acquire().await.unwrap();
+    let cascades: Vec<(Uuid, i64)> = sqlx::query_as("SELECT id, storage_bytes FROM cascades WHERE user_id = $1")
+        .bind(user)
+        .fetch_all(&mut *conn)
         .await
-        .unwrap()
+        .unwrap();
+    for (id, kept) in &cascades {
+        let measured = acrodont::storage::measure_cascade(&mut conn, *id).await.unwrap();
+        assert_eq!(*kept, measured, "cascade {id}'s storage_bytes is what its rows hold");
+    }
+    let searches: i64 = sqlx::query_scalar("SELECT coalesce(sum(storage_bytes), 0)::int8 FROM saved_searches WHERE user_id = $1")
+        .bind(user)
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    let total: i64 = sqlx::query_scalar("SELECT storage_bytes FROM users WHERE id = $1").bind(user).fetch_one(&mut *conn).await.unwrap();
+    assert_eq!(total, cascades.iter().map(|c| c.1).sum::<i64>() + searches, "the user's total is the sum");
+    total
+}
+
+/// A quiz's questions in the order of its current attempt: its members,
+/// shuffled with the seed on its row.
+pub async fn positions(app: &TestApp, quiz: Uuid) -> Vec<i32> {
+    let mut conn = app.db().acquire().await.unwrap();
+    let seed: i64 = sqlx::query_scalar("SELECT shuffle_seed FROM quizzes WHERE id = $1").bind(quiz).fetch_one(&mut *conn).await.unwrap();
+    let members = acrodont::cards::members(&mut conn, quiz).await.unwrap();
+    shuffle(&members, acrodont::cascade::order::from_i64(seed)).into_iter().map(|i| i as i32).collect()
+}
+
+/// Sets grades straight in the database, a chunk at a time: `grade(idx)` for
+/// each of the quiz's questions, `None` leaving it as it is, stamped with
+/// `device`, `at` and sequence `seq` (the chunk's own when `None`).
+pub async fn write_grades(
+    app: &TestApp,
+    quiz: Uuid,
+    device: Uuid,
+    at: DateTime<Utc>,
+    seq: Option<i64>,
+    grade: impl Fn(u32) -> Option<acrodont::cascade::rules::Grade>,
+) {
+    let mut conn = app.db().acquire().await.unwrap();
+    for mut c in acrodont::cards::load(&mut conn, quiz).await.unwrap() {
+        let mut changed = false;
+        let stamp = seq.unwrap_or(c.updated_seq);
+        for slot in 0..c.len() {
+            if let Some(g) = grade(c.idx(slot)) {
+                c.set(slot, g, at, stamp, device);
+                changed = true;
+            }
+        }
+        if changed {
+            acrodont::cards::store(&mut conn, &c).await.unwrap();
+        }
+    }
 }
 
 pub struct QuizNow {
@@ -354,11 +410,10 @@ pub async fn insert_cleared_chains(app: &TestApp, user: Uuid, s: &Setup, n: i32,
         .unwrap();
     sqlx::query(
         "INSERT INTO quizzes (id, cascade_id, user_id, level, origin, origin_quiz_id, origin_attempt, origin_segment_end,
-                              status, segment_chain, segment_size, progression, options_changed_at, options_seq,
-                              options_device_id, shuffle_seed, questions_hash, question_count, created_seq, updated_seq,
+                              status, segment_chain, shuffle_seed, questions_hash, question_count, created_seq, updated_seq,
                               cleared_at, last_activity_at, correct_count)
-         SELECT gen_random_uuid(), $1, $2, 2, 'segment', $3, g, 5, 'cleared', true, 0, 'drill', now(), $4,
-                gen_random_uuid(), g, 0, 1, $4, $4, now() - make_interval(days => $6), now() - make_interval(days => $6), 1
+         SELECT gen_random_uuid(), $1, $2, 2, 'segment', $3, g, 5, 'cleared', true,
+                g, 0, 1, $4, $4, now() - make_interval(days => $6), now() - make_interval(days => $6), 1
          FROM generate_series(1, $5) AS g",
     )
     .bind(s.cascade_id)
@@ -371,9 +426,9 @@ pub async fn insert_cleared_chains(app: &TestApp, user: Uuid, s: &Setup, n: i32,
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO quiz_questions (quiz_id, question_idx, position, grade, graded_at, graded_by_device_id, updated_seq)
-         SELECT id, 0, 0, 'correct', now(), gen_random_uuid(), $2 FROM quizzes
-         WHERE origin_quiz_id = $1 AND status = 'cleared' AND created_seq = $2",
+        "INSERT INTO quiz_cards (quiz_id, first_idx, n, idxs, cards, updated_seq)
+         SELECT id, 0, 1, ''::bytea, '\\x01'::bytea, $2
+         FROM quizzes WHERE origin_quiz_id = $1 AND status = 'cleared' AND created_seq = $2",
     )
     .bind(s.source_id)
     .bind(seq)
@@ -381,5 +436,6 @@ pub async fn insert_cleared_chains(app: &TestApp, user: Uuid, s: &Setup, n: i32,
     .await
     .unwrap();
     tx.commit().await.unwrap();
+    account(app, s.cascade_id).await;
     seq
 }

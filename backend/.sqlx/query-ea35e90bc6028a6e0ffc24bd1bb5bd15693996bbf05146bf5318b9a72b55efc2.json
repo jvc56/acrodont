@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO pending_registrations (username, email, password_hash, code_hash, expires_at)\n                 VALUES ($1::citext, $2::citext, $3, $4, now() + interval '24 hours')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "citext",
+            "kind": "Simple"
+          }
+        },
+        {
+          "Custom": {
+            "name": "citext",
+            "kind": "Simple"
+          }
+        },
+        "Text",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ea35e90bc6028a6e0ffc24bd1bb5bd15693996bbf05146bf5318b9a72b55efc2"
+}

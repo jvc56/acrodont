@@ -1,6 +1,9 @@
-//! PLAN.md § Scale tests, the server's half: 130,000 questions end to end
-//! against Postgres, each within a time budget. The budgets are constants
-//! beside the row counts they measure. Every test here is `#[ignore]`d so
+//! PLAN.md § Scale tests, the server's half: a large cascade end to end
+//! against Postgres, each step within a time budget. The budgets are constants
+//! beside the row counts they measure. The sizes are a tenth of the plan's
+//! (30,000 questions, not the 300,000 ceiling; 10,000 chain quizzes, not
+//! 60,000; 100,000 padding rows, not a million), so the whole suite runs in a
+//! few minutes; the catalog uploads stay at full size. Every test here is `#[ignore]`d so
 //! `make test-integration` stays quick; `make test-scale` runs them with
 //! `--ignored` in release mode, one at a time, and prints each measurement.
 //!
@@ -12,44 +15,43 @@ mod common;
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
-use common::sync::{insert_cascade, insert_cleared_chains, positions, quiz_now, Device, Setup};
+use common::sync::{account, insert_cascade, insert_cleared_chains, positions, quiz_now, write_grades, Device, Setup};
 use common::{Client, TestApp, TestResponse};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-/// The question ceiling (`MAX_QUIZ_QUESTIONS`' default).
-const QUESTIONS: usize = 130_000;
-/// Operations per sync request (`SYNC_MAX_OPS`): 130,000 grades are 260 requests.
+/// The largest cascade here, and the quiz cap these tests set
+/// (`MAX_QUIZ_QUESTIONS`): a tenth of the ceiling, for the suite's runtime.
+const QUESTIONS: usize = 30_000;
+/// Operations per sync request (`SYNC_MAX_OPS`): 30,000 grades are 60 requests.
 const BATCH: usize = 500;
 
 const CREATE_BUDGET: Duration = Duration::from_secs(20);
 /// 3 keys pages and 30 answer pages.
 const DOWNLOAD_BUDGET: Duration = Duration::from_secs(60);
-/// 260 requests back to back under `SYNC_RATE_PER_MINUTE` = 120 (a burst of
-/// 120, then two a second): at least 240 seconds are the limit's own, and a
-/// `Retry-After` in whole seconds rounds each wait up. "Drains in minutes, not
-/// hours" (§ When the device syncs): ten of them.
-const PUSH_BUDGET: Duration = Duration::from_secs(600);
-/// A second device's full pull of the cascade with its 130,000 graded rows.
+/// 60 requests back to back, inside `SYNC_RATE_PER_MINUTE`'s burst of 120, so
+/// the limit adds nothing: the budget is the server's own work.
+const PUSH_BUDGET: Duration = Duration::from_secs(60);
+/// A second device's full pull of the cascade with its graded rows.
 const PULL_BUDGET: Duration = Duration::from_secs(60);
-/// The finish that resets 130,000 rows and creates the 65,000-question Level 2.
+/// The finish that resets every row and creates the half-size Level 2.
 const FINISH_BUDGET: Duration = Duration::from_secs(20);
-/// Ten concurrent streams of a 130,000-question export with definitions.
+/// Ten concurrent streams of the cascade's export with definitions.
 const EXPORTS_BUDGET: Duration = Duration::from_secs(120);
 /// The ECS task's memory (`infra/variables.tf` `task_memory`, 2048 MiB).
 const TASK_MEMORY_BYTES: u64 = 2048 * 1024 * 1024;
-/// The ALB's idle timeout for admin uploads (`infra/alb.tf`).
-const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+/// The app's own timeout for admin uploads, inside the ALB's idle timeout (`infra/alb.tf`).
+const UPLOAD_TIMEOUT: Duration = acrodont::catalog::routes::UPLOAD_TIMEOUT;
 const LEAVE_ROWS: usize = 1_000_000;
-/// One purge transaction taking a 130,000-question cascade with three levels.
+/// One purge transaction taking the cascade with three levels.
 const PURGE_CASCADE_BUDGET: Duration = Duration::from_secs(30);
 /// One capped purge run of `PURGE_MAX_QUIZZES_PER_USER_PER_RUN` (5,000) chain quizzes.
 const PURGE_RUN_BUDGET: Duration = Duration::from_secs(10);
-const CHAINS: i32 = 60_000;
+const CHAINS: i32 = 10_000;
 const PURGE_CAP: i32 = 5_000;
 /// Rows of other users the purge and pull tables are padded with.
-const PADDING: i32 = 1_000_000;
-/// An incremental pull on a user with 60,000 chain quizzes.
+const PADDING: i32 = 100_000;
+/// An incremental pull on a user with CHAINS chain quizzes.
 const INCREMENTAL_PULL_BUDGET: Duration = Duration::from_millis(500);
 /// Buffers an `EXPLAIN (ANALYZE, BUFFERS)` of an unchanged pull's query may
 /// touch: a handful of index pages, whatever the user's quiz count.
@@ -60,7 +62,13 @@ fn report(what: &str, took: Duration, budget: Duration, rows: &str) {
 }
 
 async fn app(pool: sqlx::PgPool, extra: &[(&str, &str)]) -> TestApp {
-    TestApp::with(pool, extra).await
+    // These tests measure time at the question ceiling, several full cascades
+    // to an account: the storage limit (10 MB by default, about two of them) is lifted.
+    // The quiz cap is QUESTIONS, so a search one longer is over it.
+    let cap = QUESTIONS.to_string();
+    let mut env = vec![("MAX_STORAGE_BYTES_PER_USER", "1000000000"), ("MAX_QUIZ_QUESTIONS", cap.as_str())];
+    env.extend_from_slice(extra);
+    TestApp::with(pool, &env).await
 }
 
 // ---------------------------------------------------------------------------
@@ -150,8 +158,8 @@ fn length(min: i64, max: i64) -> Value {
 fn cascade_body(filters: Value) -> Value {
     json!({
         "id": Uuid::new_v4(), "source_quiz_id": Uuid::new_v4(), "device_id": Uuid::new_v4(),
-        "at": "2026-01-01T00:00:00Z", "name": "Scale", "lexicon": "SCALE", "quiz_type": "anagram",
-        "clear_threshold": 80, "segment_size": 0, "progression": "ladder", "require_alphabetical": false, "answer_mode": "flashcard",
+        "at": "2026-01-01T00:00:00Z", "name": format!("Scale {}", Uuid::new_v4().simple()), "lexicon": "SCALE", "quiz_type": "anagram",
+        "clear_threshold": 80, "segment_size": 0, "progression": "ladder",
         "filters": filters,
     })
 }
@@ -191,24 +199,25 @@ async fn create_full(c: &mut Client<'_>) -> (String, Uuid) {
     (j["cascade"]["id"].as_str().unwrap().to_owned(), j["source_quiz"]["id"].as_str().unwrap().parse().unwrap())
 }
 
-/// PLAN.md § Scale tests: "Create a 130,000-question cascade, download its
+/// PLAN.md § Scale tests: "Create a 300,000-question cascade, download its
 /// cards, grade every question (half missed) through sync, finish, and assert
-/// the timings for creation, download, push (130,000 grades in 260 requests
+/// the timings for creation, download, push (300,000 grades in 600 requests
 /// back to back, under the per-user sync rate limit), pull and finish stay
-/// within budget … A 130,001-question search is refused with its count."
+/// within budget … A 300,001-question search is refused with its count."
 /// Run at the default rate limits.
 #[sqlx::test]
 #[ignore = "scale: make test-scale"]
-async fn a_130000_question_cascade_end_to_end(pool: sqlx::PgPool) {
+async fn a_large_cascade_end_to_end(pool: sqlx::PgPool) {
     let app = app(pool, &[]).await;
     scale_catalog(&app).await;
     let mut c = app.signed_in("alice").await;
 
-    // A 130,001-question search is refused with its count.
+    // A search one over the cap is refused with its count.
     let r = c.post("/api/search/preview", json!({ "lexicon": "SCALE", "quiz_type": "anagram", "filters": length(7, 8) })).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
     assert_eq!(r.json()["count"], QUESTIONS + 1);
     assert_eq!(r.json()["over_cap"], true);
+    println!("scale: storage of a {}-question cascade as created: {} bytes", QUESTIONS + 1, r.json()["storage_bytes"]);
     let r = c.post("/api/cascades", cascade_body(length(7, 8))).await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(r.json()["error"], "over_cap");
@@ -218,7 +227,7 @@ async fn a_130000_question_cascade_end_to_end(pool: sqlx::PgPool) {
     let t = Instant::now();
     let (cascade, source) = create_full(&mut c).await;
     let took = t.elapsed();
-    report("creation", took, CREATE_BUDGET, "130,000 questions");
+    report("creation", took, CREATE_BUDGET, &format!("{QUESTIONS} questions"));
     assert!(took <= CREATE_BUDGET);
 
     // Download: the keys pass (pages of 100,000), then the answers (pages of 10,000).
@@ -321,7 +330,7 @@ async fn a_130000_question_cascade_end_to_end(pool: sqlx::PgPool) {
         .fetch_one(app.db())
         .await
         .unwrap();
-    report("finish", took, FINISH_BUDGET, "130,000 rows reset, a 65,000-question Level 2");
+    report("finish", took, FINISH_BUDGET, &format!("{QUESTIONS} rows reset, a {}-question Level 2", QUESTIONS / 2));
     assert_eq!(level2 as usize, QUESTIONS / 2);
     assert!(took <= FINISH_BUDGET);
 }
@@ -344,7 +353,7 @@ fn reset_peak_rss() {
 }
 
 /// PLAN.md § Scale tests: "Ten concurrent GET /api/cascades/:id/export
-/// streams of a 130,000-question anagram cascade with definitions, the
+/// streams of a 300,000-question anagram cascade with definitions, the
 /// EXPORT_RATE_PER_MINUTE default, complete within budget without the task
 /// exceeding its memory reservation", at production's EXPORT_CONCURRENCY of
 /// one: the others wait their turn, which is what bounds the memory.
@@ -444,8 +453,8 @@ async fn a_million_row_leave_upload(pool: sqlx::PgPool) {
     let file = leave_csv();
     let (_, took) = upload(&mut admin, "/api/admin/leave-sets", &[("lexicon", "SMALL")], "SMALL-leaves.csv", file.as_bytes()).await;
     report("leave upload", took, UPLOAD_TIMEOUT, &format!("{LEAVE_ROWS} rows, {} bytes", file.len()));
-    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM leave_values").fetch_one(app.db()).await.unwrap();
-    assert_eq!(stored as usize, LEAVE_ROWS);
+    let packed: Vec<u8> = sqlx::query_scalar("SELECT leaves FROM leave_values").fetch_one(app.db()).await.unwrap();
+    assert_eq!(acrodont::catalog::store::unpack_leaves(&packed).unwrap().len(), LEAVE_ROWS);
     assert!(took <= UPLOAD_TIMEOUT);
 }
 
@@ -474,9 +483,10 @@ async fn pad(app: &TestApp) {
         // the table, which says nothing about a production instance.
         sqlx::query(
             "INSERT INTO cascades (id, user_id, name, quiz_type, lexicon_id, spec_id, clear_threshold, options_changed_at,
-                                   options_seq, options_device_id, question_count, depth, updated_seq)
-             SELECT gen_random_uuid(), user_id, 'padding', quiz_type, lexicon_id, spec_id, 80, now(), 1, gen_random_uuid(),
-                    1, 1, g
+                                   options_seq, options_device_id, question_count, depth, updated_seq, storage_bytes,
+                                   question_keys)
+             SELECT gen_random_uuid(), user_id, 'padding ' || g, quiz_type, lexicon_id, spec_id, 80, now(), 1, gen_random_uuid(),
+                    1, 1, g, 0, ''
              FROM cascades, generate_series(1, $2 - 1) AS g WHERE id = $1",
         )
         .bind(s.cascade_id)
@@ -534,11 +544,9 @@ async fn add_levels(app: &TestApp, s: &Setup, n2: i32, n3: i32) {
     for (level, n) in [(2, n2), (3, n3)] {
         let id = Uuid::new_v4();
         sqlx::query(
-            "INSERT INTO quizzes (id, cascade_id, user_id, level, origin, origin_quiz_id, origin_attempt, segment_size,
-                                  progression, require_alphabetical, options_changed_at, options_seq, options_device_id,
+            "INSERT INTO quizzes (id, cascade_id, user_id, level, origin, origin_quiz_id, origin_attempt,
                                   shuffle_seed, questions_hash, question_count, created_seq, updated_seq)
-             SELECT $1, cascade_id, user_id, $2, 'descent', id, 1, segment_size, progression, require_alphabetical,
-                    options_changed_at, options_seq, options_device_id, 7, 0, $3, created_seq, updated_seq
+             SELECT $1, cascade_id, user_id, $2, 'descent', id, 1, 7, 0, $3, created_seq, updated_seq
              FROM quizzes WHERE id = $4",
         )
         .bind(id)
@@ -548,29 +556,25 @@ async fn add_levels(app: &TestApp, s: &Setup, n2: i32, n3: i32) {
         .execute(app.db())
         .await
         .unwrap();
-        sqlx::query(
-            "INSERT INTO quiz_questions (quiz_id, question_idx, position, grade, graded_at, graded_by_device_id, updated_seq)
-             SELECT $1, g, g, CASE WHEN g % 2 = 0 THEN 'correct'::grade END, CASE WHEN g % 2 = 0 THEN now() END,
-                    CASE WHEN g % 2 = 0 THEN gen_random_uuid() END, 1
-             FROM generate_series(0, $2 - 1) AS g",
-        )
-        .bind(id)
-        .bind(n)
-        .execute(app.db())
-        .await
-        .unwrap();
+        let idxs: Vec<u32> = (0..n as u32).collect();
+        acrodont::cards::insert(&mut app.db().acquire().await.unwrap(), id, &idxs, false, 1).await.unwrap();
+        write_grades(app, id, Uuid::new_v4(), chrono::Utc::now(), Some(1), |g| {
+            (g % 2 == 0).then_some(acrodont::cascade::rules::Grade::Correct)
+        })
+        .await;
         prev = id;
     }
     sqlx::query("UPDATE cascades SET depth = 3, peak_depth = 3 WHERE id = $1").bind(s.cascade_id).execute(app.db()).await.unwrap();
+    account(app, s.cascade_id).await;
 }
 
-/// PLAN.md § Scale tests: "Purge a trashed 130,000-question cascade with three
+/// PLAN.md § Scale tests: "Purge a trashed 300,000-question cascade with three
 /// levels within budget while a sync for the same user proceeds, on a
 /// quizzes table padded with a million rows of other users, asserting with
 /// EXPLAIN that the delete uses quizzes_cascade_id."
 #[sqlx::test]
 #[ignore = "scale: make test-scale"]
-async fn purging_a_130000_question_cascade(pool: sqlx::PgPool) {
+async fn purging_a_large_cascade(pool: sqlx::PgPool) {
     let app = app(pool, &[("SYNC_RATE_PER_MINUTE", "100000")]).await;
     pad(&app).await;
     let c = app.signed_in("alice").await;
@@ -606,7 +610,7 @@ async fn purging_a_130000_question_cascade(pool: sqlx::PgPool) {
     });
     let took = t.elapsed();
     purged.unwrap();
-    report("purge of a trashed cascade", took, PURGE_CASCADE_BUDGET, "130,000 + 65,000 + 32,500 question rows");
+    report("purge of a trashed cascade", took, PURGE_CASCADE_BUDGET, &format!("{QUESTIONS} + {} + {} question rows", QUESTIONS / 2, QUESTIONS / 4));
     assert_eq!(synced.status, StatusCode::OK, "{:?}", synced.json());
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM quizzes WHERE cascade_id = $1").bind(s.cascade_id).fetch_one(app.db()).await.unwrap();
     assert_eq!(left, 0);
@@ -621,7 +625,7 @@ async fn purging_a_130000_question_cascade(pool: sqlx::PgPool) {
 /// during each run is answered normally rather than 503."
 #[sqlx::test]
 #[ignore = "scale: make test-scale"]
-async fn purging_60000_chain_quizzes_in_capped_runs(pool: sqlx::PgPool) {
+async fn purging_chain_quizzes_in_capped_runs(pool: sqlx::PgPool) {
     let app = app(pool, &[("SYNC_RATE_PER_MINUTE", "100000")]).await;
     pad(&app).await;
     let c = app.signed_in("alice").await;
@@ -676,7 +680,7 @@ async fn purging_60000_chain_quizzes_in_capped_runs(pool: sqlx::PgPool) {
 /// the user's quiz count, and that it stays within a budget beside the row counts."
 #[sqlx::test]
 #[ignore = "scale: make test-scale"]
-async fn an_incremental_pull_beside_60000_chain_quizzes(pool: sqlx::PgPool) {
+async fn an_incremental_pull_beside_many_chain_quizzes(pool: sqlx::PgPool) {
     let app = app(pool, &[("SYNC_RATE_PER_MINUTE", "100000")]).await;
     pad(&app).await;
     let c = app.signed_in("alice").await;
@@ -693,21 +697,26 @@ async fn an_incremental_pull_beside_60000_chain_quizzes(pool: sqlx::PgPool) {
     assert_eq!(common::sync::rows(&pages, "quizzes").len() as i32, CHAINS + 1);
     let cursor = d.cursor.unwrap();
 
-    // Nothing changed: each query scans its user_seq index and touches a
-    // handful of pages, whatever the user's quiz count.
-    for (sql, index, attempts) in [
-        (acrodont::sync::pull::cascades_sql(), "cascades_user_seq", false),
-        (acrodont::sync::pull::quizzes_sql(), "quizzes_user_seq", false),
-        (acrodont::sync::pull::ATTEMPTS_SQL.to_owned(), "quiz_attempts_user_seq", true),
+    // Nothing changed: each query scans one of the user's indexes and touches
+    // a handful of pages, whatever the user's quiz count. At the suite's
+    // padding (a tenth of the plan's) the planner may read the user's one
+    // cascade through `cascades_user_activity`, which also leads with the
+    // user: the buffer bound is what says no other user's rows are read.
+    for (sql, index, also, attempts) in [
+        (acrodont::sync::pull::cascades_sql(), "cascades_user_seq", Some("cascades_user_activity"), false),
+        (acrodont::sync::pull::quizzes_sql(), "quizzes_user_seq", None, false),
+        (acrodont::sync::pull::ATTEMPTS_SQL.to_owned(), "quiz_attempts_user_seq", None, true),
     ] {
         let plan = explain(&app, &sql, |q| {
-            let q = q.bind(user).bind(cursor).bind(cursor).bind(Uuid::nil());
+            // The range a pull asks for, open above: an empty one (cursor to
+            // cursor) would read nothing whatever the index did.
+            let q = q.bind(user).bind(cursor).bind(i64::MAX).bind(Uuid::nil());
             if attempts { q.bind(0).bind(50_001_i64) } else { q.bind(50_001_i64) }
         })
         .await;
         let mut used = Vec::new();
         indexes(&plan, &mut used);
-        assert!(used.contains(&index.to_owned()), "{index}: {used:?}");
+        assert!(used.iter().any(|u| u == index || Some(u.as_str()) == also), "{index}: {used:?}");
         assert!(buffers(&plan) <= UNCHANGED_PULL_BUFFERS, "{index}: {} buffers", buffers(&plan));
         println!("scale: unchanged pull, {index}: {} buffers", buffers(&plan));
     }

@@ -10,12 +10,12 @@ import type {
 	CascadeRow,
 	DistributionRow,
 	OutboxEntry,
-	PreferencesRow,
 	QuestionKey,
 	QuestionRow,
 	QuizRow
 } from './rows';
-import { touchesOf } from './rows';
+import type { LexiconPackRow } from '$lib/search/packs';
+import { CASCADE_SETTING_DEFAULTS, touchesOf } from './rows';
 
 type QuestionKeyPath = [string, number];
 
@@ -32,7 +32,6 @@ interface RowStores {
 
 export interface UserSchema extends DBSchema {
 	meta: { key: string; value: unknown };
-	preferences: { key: string; value: PreferencesRow };
 	distributions: { key: string; value: DistributionRow };
 	cascades: RowStores['cascades'];
 	quizzes: RowStores['quizzes'];
@@ -49,6 +48,7 @@ export interface UserSchema extends DBSchema {
 	questions: { key: QuestionKeyPath; value: QuestionKey; indexes: { cascade_id: string } };
 	cards: { key: QuestionKeyPath; value: CardRow; indexes: { cascade_id: string } };
 	outbox: { key: number; value: OutboxEntry; indexes: { cascade_id: string; cursor_quiz: string; touches: string } };
+	lexicon_packs: { key: string; value: LexiconPackRow };
 }
 
 export type UserDb = IDBPDatabase<UserSchema>;
@@ -73,11 +73,18 @@ function rowStores(db: IDBPDatabase<UserSchema>, [c, q, qq, qa]: readonly [strin
 	attempts.createIndex('cascade_id', 'cascade_id');
 }
 
-/** Versioned migrations; index i upgrades from version i to i + 1, inside the upgrade transaction. */
-export const MIGRATIONS: Array<(db: IDBPDatabase<UserSchema>, tx: IDBPTransaction<UserSchema, StoreName[], 'versionchange'>) => void> = [
+/**
+ * Versioned migrations; index i upgrades from version i to i + 1, inside the
+ * upgrade transaction. One that rewrites rows returns when it is done, and the
+ * next starts only then (`upgradeFrom`), so two never walk the same store at once.
+ */
+export const MIGRATIONS: Array<
+	(db: IDBPDatabase<UserSchema>, tx: IDBPTransaction<UserSchema, StoreName[], 'versionchange'>) => void | Promise<void>
+> = [
 	(db) => {
 		db.createObjectStore('meta');
-		db.createObjectStore('preferences');
+		// The account's preferences, until version 3 moved them onto each cascade.
+		(db as unknown as IDBPDatabase).createObjectStore('preferences');
 		db.createObjectStore('distributions', { keyPath: 'name' });
 		rowStores(db, BASE);
 		rowStores(db, OVERLAY);
@@ -90,35 +97,100 @@ export const MIGRATIONS: Array<(db: IDBPDatabase<UserSchema>, tx: IDBPTransactio
 	},
 	// 2: what each pending operation touches, for the rebase's fast path; the
 	// entries already queued are given theirs.
-	(_db, tx) => {
+	async (_db, tx) => {
 		const outbox = tx.objectStore('outbox');
 		outbox.createIndex('touches', 'touches', { multiEntry: true });
-		void (async () => {
-			let cursor = await outbox.openCursor();
-			while (cursor) {
-				await cursor.update({ ...cursor.value, touches: touchesOf(cursor.value.op) });
-				cursor = await cursor.continue();
+		let cursor = await outbox.openCursor();
+		while (cursor) {
+			await cursor.update({ ...cursor.value, touches: touchesOf(cursor.value.op) });
+			cursor = await cursor.continue();
+		}
+	},
+	// 3: no account preferences (PLAN.md § Settings): their store goes, with any
+	// change to them still waiting to be sent, and each cascade the device holds
+	// takes the per-cascade settings at their defaults until its next pull.
+	async (db, tx) => {
+		(db as unknown as IDBPDatabase).deleteObjectStore('preferences');
+		let entry = await tx.objectStore('outbox').openCursor();
+		while (entry) {
+			if (entry.value.op.type === 'set_preferences') await entry.delete();
+			entry = await entry.continue();
+		}
+		for (const store of [BASE[0], OVERLAY[0], STAGING[0]]) {
+			let row = await tx.objectStore(store).openCursor();
+			while (row) {
+				await row.update({ ...CASCADE_SETTING_DEFAULTS, ...row.value });
+				row = await row.continue();
 			}
-		})();
+		}
+	},
+	// 4: each cascade on each device has its own settings (PLAN.md § Settings →
+	// Where a setting applies), each change kept with its time. The places that
+	// came before go, with any change to a cascade's own settings still waiting
+	// to be sent, and each cascade's own settings until its next pull.
+	async (_db, tx) => {
+		const meta = tx.objectStore('meta');
+		for (const key of ['shared_device', 'device_settings', 'cascade_device_settings']) await meta.delete(key);
+		let entry = await tx.objectStore('outbox').openCursor();
+		while (entry) {
+			const op = entry.value.op as { type: string; settings?: unknown };
+			if (op.type === 'set_cascade_options' && op.settings !== undefined) {
+				const { settings: _gone, ...rest } = op;
+				const keys = Object.keys(rest).filter((k) => !['id', 'device_seq', 'seen_seq', 'at', 'type', 'cascade_id'].includes(k));
+				if (keys.length) await entry.update({ ...entry.value, op: rest as typeof entry.value.op });
+				else await entry.delete();
+			}
+			entry = await entry.continue();
+		}
+		for (const store of [BASE[0], OVERLAY[0], STAGING[0]]) {
+			let row = await tx.objectStore(store).openCursor();
+			while (row) {
+				await row.update({ ...row.value, settings: {} });
+				row = await row.continue();
+			}
+		}
+	},
+	// 5: each lexicon Search has built on this device, kept to read back
+	// (PLAN.md § Search page → Lexicon packs).
+	(db) => {
+		db.createObjectStore('lexicon_packs', { keyPath: 'lexicon' });
 	}
 ];
+
+/**
+ * Runs the migrations from `from` up to `to` one after another in the upgrade
+ * transaction. Each starts in a callback of the last one's final request, so
+ * the transaction is still active for its schema changes.
+ */
+export function upgradeFrom(
+	db: IDBPDatabase<UserSchema>,
+	tx: IDBPTransaction<UserSchema, StoreName[], 'versionchange'>,
+	from: number,
+	to = MIGRATIONS.length
+): Promise<void> {
+	let chain: Promise<void> = Promise.resolve();
+	for (let v = from; v < to; v++) chain = chain.then(() => MIGRATIONS[v](db, tx));
+	return chain;
+}
 export const USER_DB_VERSION = MIGRATIONS.length;
 
 /**
- * Opens the signed-in account's database. `onVersionChange` runs when a newer
- * build in another tab needs the database: the connection is already closed
- * by then, and the caller shows "Acrodont was updated in another tab — reload
- * to continue".
+ * Opens the signed-in account's database. `onVersionChange` runs when another
+ * tab needs the database: the connection is already closed by then. Told
+ * `deleted` false, a newer build is upgrading it, and the caller shows
+ * "Acrodont was updated in another tab — reload to continue"; told true, the
+ * database is being deleted (the account's data removed at a logout), which
+ * the event says by naming no new version.
  */
-export async function openUserDb(userId: string, onVersionChange?: () => void): Promise<UserDb> {
+export async function openUserDb(userId: string, onVersionChange?: (deleted: boolean) => void): Promise<UserDb> {
 	const db = await openDB<UserSchema>(userDbName(userId), USER_DB_VERSION, {
 		upgrade(db, oldVersion, _newVersion, transaction) {
-			for (let v = oldVersion; v < USER_DB_VERSION; v++) MIGRATIONS[v](db, transaction);
+			void upgradeFrom(db, transaction, oldVersion);
 		}
 	});
-	db.addEventListener('versionchange', () => {
+	db.addEventListener('versionchange', (ev) => {
 		db.close();
-		onVersionChange?.();
+		onVersionChange?.(ev.newVersion === null);
 	});
 	return db;
 }

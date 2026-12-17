@@ -34,7 +34,8 @@ fn check(f: &Fixtures, q: QuizType, filters: Value) -> Result<SearchSpec, Vec<Pa
     let snap = snapshot(f);
     let tree = parse_tree(&filters)?;
     let leaves = if q.is_leave() { Some(&f.en_leaves) } else { None };
-    let info = TargetInfo { lexicon: &f.en, leaves, snapshot: &snap };
+    let lexicon_named = |n: &str| snap.lexicon_by_name(n).cloned();
+    let info = TargetInfo { lexicon: &f.en, leaves, lexicon_named: &lexicon_named };
     validate(&tree, q, Some(&info)).map(|s| s.unwrap())
 }
 
@@ -144,6 +145,23 @@ fn inner_hooks() {
     assert!(not_front.contains(&"A".to_string()) && not_front.contains(&"PORT".to_string()));
     let not_back = words(&f, and(vec![not(c("back_inner_hook", json!({})))]));
     assert!(not_back.contains(&"SPORT".to_string()));
+}
+
+#[test]
+fn root_words() {
+    let f = load();
+    let roots = words(&f, and(vec![c("root_word", json!({}))]));
+    let not_roots = words(&f, and(vec![not(c("root_word", json!({})))]));
+    assert_eq!(roots.len() + not_roots.len(), 154);
+    assert_eq!(not_roots, s(&["ATE", "OATS", "OXEN", "QATS", "QIS", "QUEENS", "QUIZZED", "SPORTS", "SWAMPS"]));
+    for w in ["SPORT", "EAT", "QAT", "ANESTRI", "BIZARRE"] {
+        assert!(roots.contains(&w.to_string()), "{w}");
+    }
+    // With another filter: every anagram of AEINRST is a root, the ones whose
+    // definition names a word (ANESTRUS, ANTSY, NASTY, RATINE, RETINA) naming one
+    // the fixture does not hold.
+    let sevens = words(&f, and(vec![c("anagram_match", json!({ "pattern": "A E I N R S T" })), c("root_word", json!({}))]));
+    assert_eq!(sevens.len(), 9);
 }
 
 // ---------------------------------------------------------------------------
@@ -424,6 +442,13 @@ fn validation_messages() {
     assert!(field(&f, w, range("num_anagrams", 0, a)).is_none());
     assert!(field(&f, w, range("num_anagrams", 0, a - 1)).is_none());
     assert!(field(&f, w, range("num_anagrams", 0, a + 1)).unwrap().1.contains(&a.to_string()));
+    // A saved search is validated with no target, and so with no ceiling: a
+    // bound its INTEGER column cannot hold is a field error, not a failed insert.
+    let big = parse_tree(&and(vec![range("point_value", 0, 3_000_000_000)])).unwrap();
+    let e = validate(&big, w, None).unwrap_err();
+    assert_eq!((e[0].field.as_str(), e[0].message.as_str()), ("max", "The bound is too large."));
+    let fits = parse_tree(&and(vec![range("point_value", 0, i64::from(i32::MAX))])).unwrap();
+    assert!(validate(&fits, w, None).is_ok());
     let la = f.en_leaves.max_num_anagrams as i64;
     assert!(la < a);
     let lvq = QuizType::LeaveValue;
@@ -523,7 +548,8 @@ fn a_broad_search_past_its_deadline_is_too_broad() {
         let snap = Snapshot::default();
         let lex = std::sync::Arc::new(big);
         let tree = parse_tree(&and(vec![c("definition", json!({ "text": "zzz" }))])).unwrap();
-        let info = TargetInfo { lexicon: &lex, leaves: None, snapshot: &snap };
+        let lexicon_named = |n: &str| snap.lexicon_by_name(n).cloned();
+        let info = TargetInfo { lexicon: &lex, leaves: None, lexicon_named: &lexicon_named };
         let spec = validate(&tree, QuizType::Definition, Some(&info)).unwrap().unwrap();
         let deadline = Instant::now() + Duration::from_millis(1);
         let r = run(Target::Words(&lex), QuizType::Definition, &spec, deadline, true);

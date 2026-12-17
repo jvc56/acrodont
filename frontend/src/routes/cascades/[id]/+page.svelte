@@ -3,15 +3,18 @@
 	// for a fine pointer at least 900 px wide, a hideable menu on the left, the
 	// quiz area with the question at the top, and a status bar along the bottom;
 	// tap zones otherwise. The three actions from mouse, wheel, keys and taps;
-	// typed mode; the Preferences dialog, which holds everything else, grouped
-	// by where it applies (this cascade and its levels, every cascade, new
-	// cascades, this device); banners, the completion screen, and a trashed
-	// cascade's Restore.
-	import { INFO, SCOPE } from '$lib/settings-info';
-	import { onMount, tick } from 'svelte';
-	import { goto } from '$app/navigation';
+	// typed mode; the Settings dialog, which holds every setting there is: this
+	// cascade's rules (synced; a change offers to be used for every cascade too),
+	// its presets (applied, or saved from this cascade), then the answer, display
+	// and control settings, each this cascade's on this device, a change offering
+	// to be made more widely (lib/settings/layers);
+	// banners, the completion screen, and a trashed cascade's Restore.
+	import { INFO, SCOPE, SECTION } from '$lib/settings-info';
+	import { onMount, untrack } from 'svelte';
+	import { goto, pushState } from '$app/navigation';
 	import { page } from '$app/state';
-	import { api } from '$lib/api';
+	import { api, ApiError } from '$lib/api';
+	import { isRetriable, sendWithRetry } from '$lib/builder/create';
 	import { session } from '$lib/auth/session.svelte';
 	import CascadeLadder from '$lib/components/CascadeLadder.svelte';
 	import QuizOptionsForm from '$lib/components/QuizOptionsForm.svelte';
@@ -19,88 +22,145 @@
 	import TileText from '$lib/components/TileText.svelte';
 	import AnswerView from '$lib/components/player/AnswerView.svelte';
 	import DisplaySettings from '$lib/components/player/DisplaySettings.svelte';
-	import AccountPreferences from '$lib/components/account/AccountPreferences.svelte';
+	import { stackWhenTooWide } from '$lib/components/player/stack-when-too-wide';
+	import ApplyWider from '$lib/components/settings/ApplyWider.svelte';
+	import ControlsEditor from '$lib/components/settings/ControlsEditor.svelte';
 	import CreatingCascade from '$lib/components/CreatingCascade.svelte';
 	import SettingRow from '$lib/components/SettingRow.svelte';
+	import InfoTip from '$lib/components/InfoTip.svelte';
 	import { Button } from '$lib/components/ui/button';
-	import { display, textStyle } from '$lib/player/display.svelte';
-	import { runIndicator, runIndicatorText } from '$lib/cascade/rules';
-	import { applyLocally, quizState, type NewOp } from '$lib/local/apply';
-	import { storeCreated, type Created } from '$lib/local/created';
+	import { textStyle } from '$lib/player/display';
+	import { settings } from '$lib/settings/store.svelte';
+	import { SETTING_KEYS, type SettingKey } from '$lib/settings/layers';
+	import AnswerSettings from '$lib/components/settings/AnswerSettings.svelte';
+	import { applyOrRefuse, CHANGE_REFUSED, optsOf, type NewOp } from '$lib/local/apply';
+	import { storeCreated, storeRenamed, type Created } from '$lib/local/created';
 	import type { UserDb } from '$lib/local/db';
 	import { getMeta, recordOpen } from '$lib/local/meta';
-	import { allCascades, keepHint, type CascadeSummary } from '$lib/cascades/summary';
-	import { policy } from '$lib/sync/policy';
-	import { setKeepOffline } from '$lib/sync/keep';
+	import { DEFAULT_STORAGE_LIMIT, formatBytes } from '$lib/cascades/storage';
+	import { applyToAll, reachable, rulesToApply, type CascadeSettings, type Widening } from '$lib/settings/cascade';
+	import { presetFailure, presetNameError } from '$lib/settings/preset-actions';
+	import {
+		deletePreset,
+		isDefaults,
+		presetFrom,
+		presetList,
+		renamePreset,
+		savePreset,
+		type Preset
+	} from '$lib/settings/presets';
+	import ScopeOffer from '$lib/components/settings/ScopeOffer.svelte';
 	import { userDb } from '$lib/local/open';
-	import { defaultPreferences, preferencesView } from '$lib/local/preferences';
-	import type { AnswerMode, AttemptRow, PreferencesRow } from '$lib/local/rows';
+	import type { AttemptRow, CascadeRow } from '$lib/local/rows';
 	import type { RwTx } from '$lib/local/view';
 	import { PLAYER_LOCK } from '$lib/sync/downloads';
-	import { afterLocalWrite, downloadManager, ensureCascade, fetchAhead, fetchCard, fetchDistribution, playerActs, syncState } from '$lib/sync/runtime.svelte';
+	import { afterLocalWrite, downloadInBackground, ensureCascade, fetchAhead, fetchCard, fetchDistribution, playerActs, sendPending, syncState } from '$lib/sync/runtime.svelte';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
+	import SearchIcon from '@lucide/svelte/icons/search';
+	import AppHeader from '$lib/components/AppHeader.svelte';
+	import SearchPage from '../../search/+page.svelte';
+	import { searchEngine } from '$lib/search/engine.svelte';
+	import { pageTitle } from '$lib/title.svelte';
+	import type { LexiconInfo } from '$lib/filters';
 	import PanelBottomCloseIcon from '@lucide/svelte/icons/panel-bottom-close';
 	import PanelBottomOpenIcon from '@lucide/svelte/icons/panel-bottom-open';
-	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
-	import ChevronUpIcon from '@lucide/svelte/icons/chevron-up';
-	import { actionFor, Debounce, inputOwns, keyStroke, mouseStroke, wheelStroke, type Action } from '$lib/player/bindings';
-	import { Player, type PlayerView } from '$lib/player/controller';
+	import { actionFor, Debounce, inputOwns, isSearchKey, keyStroke, mouseStroke, searchTitle, wheelStroke, type Action } from '$lib/player/bindings';
+	import type { Snapshot } from './$types';
+	import { Player, type PlayerView, type Resume } from '$lib/player/controller';
 	import { levelRows, type LevelRow } from '$lib/player/ladder';
 	import { clampPrefill, type QuizOptions } from '$lib/options';
 	import { confirmAction, confirmState } from '$lib/confirm.svelte';
 
-	const id = $derived(page.params.id as string);
+	// The cascade this player was made for. The layout beside this page makes a
+	// new page for another id, so it never changes under the player.
+	const id = page.params.id as string;
 
 	let db = $state<UserDb | null>(null);
 	let player = $state<Player | null>(null);
 	let v = $state<PlayerView | null>(null);
-	let prefs = $state<PreferencesRow>(defaultPreferences());
 	let attempts = $state<AttemptRow[]>([]);
-	let desktop = $state(true);
+	/** A mouse or trackpad, and the window's width: with the buttons setting, they choose the layout. */
+	let pointerFine = $state(true);
+	let windowWidth = $state(1280);
 	let landscape = $state(false);
 	let settingsOpen = $state(false);
-	/** The phone's quiz status sheet, opened from the bar at the bottom. */
-	let statusOpen = $state(false);
-	let statusClose = $state<HTMLButtonElement | null>(null);
-	$effect(() => {
-		if (statusOpen) statusClose?.focus();
-	});
+	/** The Name field's answer: an error under it, or that the rename was saved. */
+	let nameError = $state<string | null>(null);
+	let nameSaved = $state(false);
 	let typedText = $state('');
 	let typedInput = $state<HTMLInputElement | null>(null);
 	let typedFocused = $state(false);
+	/** The last entry was wrong: the input shows red until the next keystroke. */
+	let typedWrong = $state(false);
+	/** The last entry the card took (an anagram of the question), shown under the input: green if right, red if wrong. */
+	let lastEntry = $state<{ text: string; correct: boolean } | null>(null);
+	/** Typed mode: the answer found most recently on this card, as the answer list spells it. */
+	let lastFound = $state<string | null>(null);
 	/** The scrolling quiz area, and the answer inside it that shrinks to fit it. */
 	let fitArea = $state<HTMLElement | null>(null);
 	let answerBox = $state<HTMLElement | null>(null);
-	let quizOptions = $state<QuizOptions | null>(null);
-	let maxQuiz = $state(130_000);
+	let maxQuiz = $state(300_000);
 
-	// The repeat guard is a setting on this device (display.repeat_guard_ms), read on every press.
-	const actions = new Debounce(() => display.value.repeat_guard_ms);
+	// The repeat guard is a setting (repeat_guard_ms), read on every press.
+	const actions = new Debounce(() => settings.value.repeat_guard_ms);
 	const wheel = new Debounce(150);
 
-	let rows = $derived<LevelRow[]>(v?.cascade ? levelRows(v.quizzes, v.cascade.depth, attempts) : []);
-	let runInfo = $derived(v?.quiz ? runIndicator(quizState(v.quiz)) : null);
-	let run = $derived(runInfo ? runIndicatorText(runInfo) : null);
-	let dsp = $derived(display.value);
-	/** Typed mode's "3 of 9 found", when the display setting asks for it and the card is still being typed. */
+	let rows = $derived<LevelRow[]>(v?.cascade ? levelRows(optsOf(v.cascade), v.quizzes, v.cascade.depth, attempts) : []);
+	/** The quiz the status bar's Level row describes: the one played, or the segmented level whose segment it drills. */
+	let levelQuiz = $derived(v?.bar?.level ?? v?.quiz ?? null);
+	/** The Segment row, on a level studied in segments (PLAN.md § Desktop layout). */
+	let segment = $derived(v?.bar?.segment ?? null);
+	/** The position the Level row shows: the card shown, or the waiting level's cursor while its segment is drilled. */
+	let levelPos = $derived(!levelQuiz ? 0 : v?.bar && !v.bar.played ? levelQuiz.cursor : (v?.card?.pos ?? levelQuiz.cursor));
+	/** Every setting's value for this cascade on this device, from whichever place holds it. */
+	let dsp = $derived(settings.value);
+	/** The strokes that go to Search, and from it back here, for titles: "Search (Q, Alt+Q)". */
+	let searchKeys = $derived(searchTitle(dsp.bindings));
+	/**
+	 * The desktop layout, or the touch layout with its Previous, Toggle and
+	 * Show / Next buttons: those on a touch screen, in a window narrower than
+	 * the setting's width, or always, as the player_buttons setting asks.
+	 */
+	let desktop = $derived(dsp.player_buttons !== 'always' && pointerFine && windowWidth >= dsp.buttons_below_px);
+/** Typed mode's "3 of 9 found", when the cascade's setting asks for it and the card is still being typed. */
 	let foundCount = $derived.by(() => {
 		const card = v?.card;
 		if (!dsp.show_found_count || !card?.typed || card.revealed || !player) return null;
 		return `${card.typed.found.length} of ${player.words(card).length} found`;
 	});
 	/** How far through the pass the current card is, for the status bar's line. */
-	let progress = $derived(v?.quiz ? (((v.card?.pos ?? v.quiz.cursor) + 1) / Math.max(1, v.quiz.question_count)) * 100 : 0);
+	let progress = $derived(levelQuiz ? ((levelPos + 1) / Math.max(1, levelQuiz.question_count)) * 100 : 0);
 	/** Of the level's questions, the share graded in this pass; of those, the share correct. */
-	let gradedPct = $derived(v?.quiz ? ((v.quiz.correct_count + v.quiz.missed_count) / Math.max(1, v.quiz.question_count)) * 100 : 0);
+	let gradedPct = $derived(levelQuiz ? ((levelQuiz.correct_count + levelQuiz.missed_count) / Math.max(1, levelQuiz.question_count)) * 100 : 0);
 	let correctPct = $derived(
-		v?.quiz && v.quiz.correct_count + v.quiz.missed_count > 0
-			? (v.quiz.correct_count / (v.quiz.correct_count + v.quiz.missed_count)) * 100
+		levelQuiz && levelQuiz.correct_count + levelQuiz.missed_count > 0
+			? (levelQuiz.correct_count / (levelQuiz.correct_count + levelQuiz.missed_count)) * 100
 			: null
 	);
+	/** The same two shares within the segment, or its drill. */
+	let segmentGradedPct = $derived(segment ? ((segment.correct + segment.missed) / Math.max(1, segment.length)) * 100 : 0);
+	let segmentCorrectPct = $derived(segment && segment.correct + segment.missed > 0 ? (segment.correct / (segment.correct + segment.missed)) * 100 : null);
 	/** A percentage to two decimal places, rounded. */
 	const pct = (p: number) => `${p.toFixed(2)}%`;
+	/**
+	 * A phone's share correct: whole, rounded down, from the counts, so it agrees with
+	 * the colour: 79.6% at a threshold of 80 reads 79%, never a red 80%.
+	 */
+	const wholePct = (correct: number, missed: number) => `${Math.floor((correct * 100) / (correct + missed))}%`;
+	/**
+	 * The status bar's phone figures, below Tailwind's sm breakpoint as its classes are: worked
+	 * out here rather than hidden by CSS, so the bar's text is what it shows.
+	 */
+	let phoneBar = $derived(windowWidth < 640);
+	/** "Level 2 of 3", or on a phone "Level 2/3". */
+	const ofTotal = (n: number, total: number) => (phoneBar ? `${n}/${total}` : `${n} of ${total}`);
 	/** Whether the share correct so far would clear the level: green on track, red not; nothing before a grade. */
-	let onTrack = $derived(correctPct === null || !v?.cascade ? null : correctPct >= v.cascade.clear_threshold);
+	let onTrack = $derived(
+		correctPct === null || !v?.cascade || !levelQuiz
+			? null
+			: // Compared exactly, as a finish compares it: 57 of 100 at a threshold of 57 is on track.
+				levelQuiz.correct_count * 100 >= v.cascade.clear_threshold * (levelQuiz.correct_count + levelQuiz.missed_count)
+	);
 	/** The grade the quiz area's border shows once the answer is shown; none before. */
 	let gradeState = $derived(v?.status === 'ready' && v.card?.revealed ? v.card.grade : null);
 	// Each grade's border is a setting: by default a missed answer shows red and a correct one nothing.
@@ -113,30 +173,54 @@
 	);
 	/** The menu beside the quiz: hidden whenever a cascade opens, shown for this visit by ☰. */
 	let menuOpen = $state(false);
+	// A change of layout (a resize, the buttons setting) hides it too: the desktop's
+	// panel would come back as a phone's sheet over the quiz.
+	$effect(() => {
+		void desktop;
+		untrack(() => (menuOpen = false));
+	});
 	let cascadeOptions = $state<QuizOptions | null>(null);
-	let kept = $state<{ byUser: boolean; automatically: boolean }>({ byUser: false, automatically: false });
 	let atLimit = $state(false);
 	let cascadeError = $state<string | null>(null);
-	let hint = $derived(
-		keepHint({ levels: rows, keptByUser: kept.byUser, keptAutomatically: kept.automatically } as CascadeSummary, true)
-	);
+	/**
+	 * The offer under each of this cascade's settings changed since Settings
+	 * opened: the values saved, and how many cascades "all" would reach.
+	 */
+	type Offer = { fields: CascadeSettings; reach: number; serial: number };
+	let offers = $state<Record<string, Offer>>({});
+	let offerSerial = 0;
+	/** The presets to apply (Defaults first), the one chosen, and what applying it did. */
+	let presets = $state<Preset[]>([]);
+	let presetId = $state('');
+	let applied = $state<string | null>(null);
+	/** Save as preset: the name typed, and what saving, renaming or deleting one said. */
+	let presetName = $state('');
+	let presetSaved = $state<string | null>(null);
+	let presetError = $state<string | null>(null);
+	let presetBusy = $state(false);
+	/** The preset being renamed, and its new name. */
+	let renaming = $state<string | null>(null);
+	let renameTo = $state('');
+	/** Bumped when a preset changes the options under the forms, so they show the new ones. */
+	let formKey = $state(0);
 
 	async function refreshSide() {
 		if (!db) return;
-		prefs = await preferencesView(db);
 		attempts = await db.getAllFromIndex('quiz_attempts', 'cascade_id', id);
 	}
 
 	onMount(() => {
-		const fine = matchMedia('(pointer: fine) and (min-width: 900px)');
+		const fine = matchMedia('(pointer: fine)');
 		const land = matchMedia('(orientation: landscape)');
 		const layout = () => {
-			desktop = fine.matches;
+			pointerFine = fine.matches;
+			windowWidth = window.innerWidth;
 			landscape = land.matches;
 		};
 		layout();
 		fine.addEventListener('change', layout);
 		land.addEventListener('change', layout);
+		window.addEventListener('resize', layout);
 		let release: (() => void) | null = null;
 		let unsub: (() => void) | null = null;
 		let cancelled = false;
@@ -145,20 +229,39 @@
 			const d = await userDb(session.userId, session.username);
 			if (cancelled) return;
 			db = d;
-			maxQuiz = (await getMeta(d, 'server')).max_quiz_questions;
-			await display.load(d);
+			const max = (await getMeta(d, 'server')).max_quiz_questions;
+			if (cancelled) return;
+			maxQuiz = max;
+			// Every scope's changes for this cascade; its own come with its row (setCascade below).
+			await settings.open(d, { id, settings: {}, created_at: '' }, {
+				writeCascade: (values, at) => write({ type: 'set_cascade_settings', cascade_id: id, settings: values }, at),
+				afterChange: settingsChanged
+			});
+			if (cancelled) return;
 			// Navigating to the player is an open (§ Downloads).
 			const tx = d.transaction(['meta'], 'readwrite');
 			await recordOpen(tx as unknown as RwTx, id, new Date().toISOString());
 			await tx.done;
+			// The page was left while those ran: no lock, no open cascade, no player.
+			if (cancelled) return;
 			// Each player tab holds a Web Lock named for its cascade, so no drop pass takes it.
+			// A lock granted after the page is left is given straight back.
 			if (navigator.locks) {
-				void navigator.locks.request(PLAYER_LOCK + id, () => new Promise<void>((r) => (release = r)));
+				void navigator.locks.request(PLAYER_LOCK + id, () => (cancelled ? undefined : new Promise<void>((r) => (release = r))));
 			}
 			syncState.openCascade = id;
 			const p = new Player(d, id, {
-				prefs: () => preferencesView(d),
-				ensure: (cid) => ensureCascade(d, cid),
+				ensure: (cid, progress) => ensureCascade(d, cid, progress),
+				// Read as a card is shown, which can be before the effect below has passed the
+				// cascade's row to the settings: its own settings are taken from the player first.
+				answer: () => {
+					settings.setCascade(p.v.cascade);
+					return {
+						answer_mode: settings.value.answer_mode,
+						reveal_correct: settings.value.reveal_correct,
+						require_alphabetical: settings.value.require_alphabetical
+					};
+				},
 				fetchCard: (cid, idx, ahead) => fetchCard(d, cid, idx, ahead),
 				fetchAhead: (cid, idx) => fetchAhead(d, cid, idx),
 				fetchDistribution: (cid) => fetchDistribution(d, cid),
@@ -169,6 +272,8 @@
 			});
 			unsub = p.subscribe((x) => (v = x));
 			player = p;
+			if (resumeLater) p.resume(resumeLater);
+			resumeLater = null;
 			await refreshSide();
 			await p.load();
 		})();
@@ -176,6 +281,7 @@
 			cancelled = true;
 			fine.removeEventListener('change', layout);
 			land.removeEventListener('change', layout);
+			window.removeEventListener('resize', layout);
 			unsub?.();
 			release?.();
 			if (syncState.openCascade === id) syncState.openCascade = null;
@@ -205,7 +311,12 @@
 	 * its writes are saved (PLAN.md § Taking a quiz → Instant at any size).
 	 */
 	function act(a: Action) {
-		if (!player || !actions.pass(a, performance.now())) return;
+		if (a === 'search') {
+			openSearch();
+			return;
+		}
+		// The completion screen is in front: the new pass under it takes no action.
+		if (!player || v?.completion || !actions.pass(a, performance.now())) return;
 		const card = v?.card;
 		// Before the reveal, Show / Next on a typed card focuses the input instead of giving up.
 		if (a === 'show_next' && card?.typed && !card.revealed && !typedFocused) {
@@ -213,53 +324,168 @@
 			return;
 		}
 		const p = player;
-		if (a !== 'toggle_grade') typedText = '';
-		if (a === 'toggle_grade') navigator.vibrate?.(15);
+		// Every action but a Toggle of a shown answer leaves the card, or shows its answer.
+		if (a !== 'toggle_grade' || !card?.revealed) {
+			typedText = '';
+			typedWrong = false;
+		}
+
 		// Background downloads start no chunk while the action and its writes run.
 		void playerActs(async () => {
-			if (a === 'show_next') await p.showNext();
-			else if (a === 'toggle_grade') await p.toggle();
-			else await p.previous();
+			switch (a) {
+				case 'show_next':
+					return p.showNext();
+				case 'toggle_grade':
+					return p.toggle();
+				case 'previous':
+					return p.previous();
+				default: {
+					// Every action is named above: a new one must say what it does.
+					const unhandled: never = a;
+					throw new Error(`unhandled action ${String(unhandled)}`);
+				}
+			}
 		}).catch((e) => console.error('player action failed', e));
 	}
 
+	/**
+	 * The Search page (PLAN.md § Search page), the one the header links to, shown
+	 * over the quiz at /search?from=<cascade> (SvelteKit shallow routing): the quiz
+	 * stays mounted underneath, so going to Search and back is instant and finds it
+	 * as it was. Its button, the Search keys or Back close it (Back pops the entry
+	 * opening it pushed). Once opened it stays mounted, hidden, so it opens again at once.
+	 */
+	let searchOpen = $derived(!!page.state.search);
+	// The tab is titled with the cascade's name (lib/title), Search's own while Search is over the quiz.
+	$effect(() => {
+		const name = v?.cascade?.name ?? null;
+		pageTitle.name = name;
+		return () => {
+			if (pageTitle.name === name) pageTitle.name = null;
+		};
+	});
+	let searchMounted = $state(false);
+	function openSearch() {
+		if (searchOpen) return;
+		searchMounted = true;
+		menuOpen = desktop && menuOpen;
+		pushState(`/search?from=${encodeURIComponent(id)}`, { search: true });
+	}
+	function closeSearch() {
+		if (page.state.search) history.back();
+	}
+	let searchLayerEl = $state<HTMLElement | null>(null);
+	// Closed, Search is hidden, not gone: focus left in its boxes would take the quiz's keys
+	// (a Q typed into a hidden pattern), so it comes back to the quiz, or its typed input.
+	$effect(() => {
+		if (searchOpen) return;
+		const a = document.activeElement;
+		if (!(a instanceof HTMLElement) || !searchLayerEl?.contains(a)) return;
+		a.blur();
+		if (typingCard) typedInput?.focus();
+	});
+
+	/**
+	 * What only the screen holds, kept while the page is left and shown again when
+	 * history comes back to it: the card revealed or not, its grade as toggled, the
+	 * words typed so far and the half-typed one, and the banner.
+	 */
+	let resumeLater: Resume | null = null;
+	export const snapshot: Snapshot<{ card: Resume | null; typedText: string }> = {
+		capture: () => ({ card: player?.resumeState() ?? null, typedText }),
+		restore: (s) => {
+			typedText = s.typedText;
+			if (!s.card) return;
+			if (player) player.resume(s.card);
+			else resumeLater = s.card;
+		}
+	};
+
+	// Search warms up while the quiz is up: the cascade's lexicon is read back
+	// into the worker if this device has it, so the first Q waits for nothing.
+	let warmed = false;
+	$effect(() => {
+		const c = v?.cascade;
+		const d = db;
+		if (warmed || !c || !d || v?.status !== 'ready') return;
+		warmed = true;
+		const info = { name: c.lexicon, letter_distribution: c.letter_distribution } as LexiconInfo;
+		setTimeout(() => void searchEngine.ensure(d, info, { download: false }).catch(() => {}), 1500);
+	});
+
+
+	/** The column layout on a phone: a tap in the quiz area acts by its third, Previous, Toggle or Show / Next. */
+	function tapColumn(e: MouseEvent) {
+		if (searchOpen || (e.target as HTMLElement).closest('input,button,a')) return;
+		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		const third = Math.min(2, Math.max(0, Math.floor(((e.clientX - r.left) / Math.max(1, r.width)) * 3)));
+		act((['previous', 'toggle_grade', 'show_next'] as const)[third]);
+	}
 
 	function onKey(e: KeyboardEvent) {
 		// A confirmation owns the keyboard: Space or Enter there must not also act on the quiz.
-		if (confirmState.current) return;
+		// So does Search over the quiz, which reads its own keys (the way back among them).
+		if (confirmState.current || searchOpen) return;
+		// The Search binding, wherever it is pressed, unless a text box is owed the key (a plain Q).
+		const searchKey = isSearchKey(dsp.bindings, e);
 		if (settingsOpen) {
 			if (e.key === 'Escape') settingsOpen = false;
 			return;
 		}
-		if (statusOpen) {
-			if (e.key === 'Escape') statusOpen = false;
+		if (searchKey && v) {
+			e.preventDefault();
+			// The Search page, kept mounted, listens on the window too: opened by this press,
+			// it would take the same press as its way back. This listener is the older one.
+			e.stopImmediatePropagation();
+			if (!e.repeat) openSearch();
 			return;
 		}
-		if (!v || v.status !== 'ready') return;
+		// The completion screen keeps its keys: Space or Enter presses its focused button.
+		if (!v || v.status !== 'ready' || v.completion) return;
 		const t = e.target as HTMLElement | null;
 		const inTyped = t === typedInput;
 		// Text fields outside the quiz area keep their keys.
 		if (!inTyped && t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
 		if (inTyped && inputOwns(e)) return;
-		const a = actionFor(prefs.bindings, keyStroke(e));
+		const a = actionFor(dsp.bindings, keyStroke(e));
 		if (!a) return;
 		e.preventDefault();
+		// A key held down is one press: its repeats would show and grade cards unseen.
+		if (e.repeat) return;
 		void act(a);
 	}
 
+	/**
+	 * A mouse button acts as it goes down, as a key does, not when it comes back
+	 * up: a click's answer is not held for the length of the click.
+	 */
 	function onMouse(e: MouseEvent) {
+		if (searchOpen) return;
+		// Middle-click autoscroll and paste are off everywhere in the quiz area.
+		if (e.button === 1) e.preventDefault();
 		if ((e.target as HTMLElement).closest('input,button,a')) return;
+		// A press on the scrollbar of an answer too long to fit scrolls it.
+		if (fitArea && e.target === fitArea && e.offsetX >= fitArea.clientWidth) return;
 		const s = mouseStroke(e);
 		if (!s) return;
 		e.preventDefault();
-		const a = actionFor(prefs.bindings, s);
-		if (a) void act(a);
+		const a = actionFor(dsp.bindings, s);
+		if (!a) return;
+		// Before the reveal, Show / Next from the mouse only focuses the typed input,
+		// even while it has the focus: a click never gives a typed card up.
+		const card = v?.card;
+		if (a === 'show_next' && card?.typed && !card.revealed) {
+			typedInput?.focus();
+			return;
+		}
+		void act(a);
 	}
 
 	function onWheel(e: WheelEvent) {
+		if (searchOpen) return;
 		const s = wheelStroke(e);
 		if (!s) return;
-		const a = actionFor(prefs.bindings, s);
+		const a = actionFor(dsp.bindings, s);
 		if (!a) return; // an unbound direction scrolls as usual
 		e.preventDefault();
 		if (wheel.pass(s.code, performance.now())) void act(a);
@@ -267,39 +493,64 @@
 
 	/**
 	 * Fits the answer, definitions included, on the screen: when the quiz area
-	 * would scroll, its sizes are scaled down (the --fit factor AnswerView reads)
-	 * as far as needed, to a floor of FIT_MIN. Runs before the browser paints,
-	 * so the answer never shows at a size that scrolls.
+	 * would scroll down, or the answer runs past its sides, its sizes are scaled
+	 * down (the --fit factor AnswerView reads) as far as needed, to a floor of
+	 * FIT_MIN. Runs before the browser paints, so the answer never shows at a
+	 * size that scrolls.
+	 *
+	 * Hooks never move a word or shrink it: too wide for their half of a row, they
+	 * wrap inside it (AnswerView's columns). A Definition card's word in the
+	 * question is fitted the same way, with a factor of its own (--question-fit).
+	 * The answer's fit measures only the answer, so a question too wide for the
+	 * screen never shrinks it.
 	 */
 	const FIT_MIN = 0.3;
-	function fit() {
-		const area = fitArea;
-		const box = answerBox;
-		if (!area || !box) return;
-		const fits = () => area.scrollHeight <= area.clientHeight + 1;
-		box.style.setProperty('--fit', '1');
-		if (fits()) return;
+	/** A text style whose size follows the question's own fit factor. */
+	const questionFitted = (style: string) => style.replace(/font-size: ([\d.]+)px;/, 'font-size: calc($1px * var(--question-fit, 1));');
+	let questionHookStyle = $derived(`font-size: calc(${dsp.hook_size_px}px * var(--question-fit, 1));`);
+	/** The question's hooks, wider than their half: they wrap between any two letters, in lines of even length. */
+	const hookWrap = 'min-w-0 break-all leading-[1.05] [text-wrap:balance]';
+	/** The largest factor from FIT_MIN to 1 that passes `ok`, left set. */
+	function largest(set: (f: number) => void, ok: () => boolean): number {
+		set(1);
+		if (ok()) return 1;
 		let lo = FIT_MIN;
 		let hi = 1;
 		for (let i = 0; i < 8; i++) {
 			const mid = (lo + hi) / 2;
-			box.style.setProperty('--fit', String(mid));
-			if (fits()) lo = mid;
+			set(mid);
+			if (ok()) lo = mid;
 			else hi = mid;
 		}
-		box.style.setProperty('--fit', String(lo));
+		set(lo);
+		return lo;
+	}
+	function fit() {
+		const area = fitArea;
+		const box = answerBox;
+		if (!area || !box) return;
+		const question = area.querySelector<HTMLElement>('[data-hooked-question]');
+		if (question) {
+			const across = () => question.scrollWidth <= question.clientWidth + 1;
+			largest((f) => question.style.setProperty('--question-fit', String(f)), across);
+		}
+		const across = () => box.scrollWidth <= box.clientWidth + 1;
+		const down = () => area.scrollHeight <= area.clientHeight + 1;
+		largest((f) => box.style.setProperty('--fit', String(f)), () => across() && down());
 	}
 
 	// Refit when the area changes size or anything in it changes: a reveal, a
-	// typed word, definitions arriving, a display setting. The fit's own change
-	// to the answer's style is not a reason to refit.
+	// typed word, definitions arriving, a display setting. The fit's own changes
+	// to the answer's and the question's style are not a reason to refit.
 	$effect(() => {
 		const area = fitArea;
 		if (!area) return;
 		const resize = new ResizeObserver(() => fit());
 		resize.observe(area);
 		const changes = new MutationObserver((records) => {
-			if (records.some((r) => !(r.target === answerBox && r.attributeName === 'style'))) fit();
+			const own = (r: MutationRecord) =>
+				r.attributeName === 'style' && (r.target === answerBox || (r.target instanceof HTMLElement && r.target.hasAttribute('data-hooked-question')));
+			if (records.some((r) => !own(r))) fit();
 		});
 		changes.observe(area, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style', 'class'] });
 		fit();
@@ -320,89 +571,143 @@
 	);
 
 	// Typed mode: each card's input takes focus as the card comes up (and when
-	// Preferences or a confirmation closes over it), so the next answer can be
+	// Settings or a confirmation closes over it), so the next answer can be
 	// typed straight away, with no click in the box.
 	$effect(() => {
 		const input = typedInput;
-		if (typingCard && input && !settingsOpen && !statusOpen && !confirmState.current) input.focus();
+		if (typingCard && input && !settingsOpen && !confirmState.current) input.focus();
+	});
+
+	// A new card to type starts with the input as normal, not red from the last one, and no last entry.
+	$effect(() => {
+		void typingCard;
+		typedWrong = false;
+		lastEntry = null;
+		lastFound = null;
 	});
 
 	async function onTypedKey(e: KeyboardEvent) {
 		if (e.key !== 'Enter' || !player) return;
 		e.preventDefault();
+		// A key held down is one press: the repeat would arrive with the input
+		// just cleared, and an empty entry gives the card up.
+		if (e.repeat) return;
 		const text = typedText;
 		const r = await player.enter(text);
-		if (r && (r.kind === 'found' || r.kind === 'out_of_order' || r.kind === 'already' || r.kind === 'wrong')) typedText = '';
-		if (r?.kind === 'empty') typedText = '';
+		// A word that is not an anagram of the question stays in the input to fix; everything else clears it.
+		if (r && r.kind !== 'not_anagram') typedText = '';
+		typedWrong = r?.kind === 'wrong';
+		// The word found by this entry is the green one among the found words.
+		if (r?.kind === 'found' || r?.kind === 'out_of_order') lastFound = r.word;
+		// An anagram of the question is taken, right or wrong, and shown under the input.
+		if (r?.kind === 'found' || r?.kind === 'already' || r?.kind === 'wrong') {
+			lastEntry = { text: text.trim().toUpperCase(), correct: r.kind !== 'wrong' };
+		}
 	}
 
-	async function write(op: NewOp) {
-		if (!db) return;
-		await applyLocally(db, op);
-		afterLocalWrite();
+	/**
+	 * One change made from this page. False when the rules refused it (the page
+	 * was showing what another tab or a sync has since changed): the page says
+	 * so and reads again, so what it shows is true before the next press.
+	 */
+	async function write(op: NewOp, at?: Date): Promise<boolean> {
+		if (!db) return false;
+		const done = await applyOrRefuse(db, op, at ? () => at : undefined);
+		if (done) afterLocalWrite();
+		else cascadeError = CHANGE_REFUSED;
 		await refreshSide();
 		await player?.load(true);
+		return done !== null;
 	}
 
-	async function setPref(field: keyof PreferencesRow, value: unknown) {
-		// Definitions or hooks change what an answer holds: the cards in memory go first.
-		if (field === 'anagram_show_definitions' || field === 'anagram_show_hooks') player?.prefsChanged();
-		await write({ type: 'set_preferences', [field]: value } as NewOp);
-	}
-
-	/** Flashcard or typed, for this cascade alone; switching mid-card resets its typed entries. */
-	async function setAnswerMode(mode: AnswerMode) {
+	/**
+	 * Changes this cascade's rules, for it alone, then offers to use the same
+	 * values for every cascade (§ Settings → A cascade's rules). `key` names the
+	 * offer: the threshold, or the quiz options, which every level reads.
+	 */
+	async function setCascade(fields: CascadeSettings, key: string = Object.keys(fields)[0]) {
 		const c = v?.cascade;
-		if (!c || mode === c.answer_mode) return;
-		await write({ type: 'set_cascade_options', cascade_id: c.id, answer_mode: mode });
-		await player?.modeChanged();
+		if (!c || !Object.keys(fields).length) return;
+		if (!(await write({ type: 'set_cascade_options', cascade_id: c.id, ...fields } as NewOp))) return;
+		await offer(key, fields);
 	}
 
-	/** Preferences: what is read fresh each time it opens, then the dialog. */
+	/** The cascade's own settings as the player now has them: a sync or another tab may have changed them. */
+	$effect(() => settings.setCascade(v?.cascade ?? null));
+
+	/**
+	 * After a setting changed in any scope (§ Settings → Where a setting
+	 * applies): the change syncs if it is for all devices, and
+	 * the player shows it. Definitions, hooks or probability orders change what
+	 * an answer holds: the cards in memory go, and a download pass fetches the
+	 * extras the cards lack. A new answer mode resets the card's typed entries.
+	 */
+	async function settingsChanged(keys: SettingKey[]) {
+		afterLocalWrite();
+		if (keys.some((k) => k === 'show_definitions' || k === 'show_hooks' || k === 'show_probability')) {
+			player?.settingsChanged();
+			downloadInBackground();
+		}
+		if (keys.includes('answer_mode')) await player?.modeChanged();
+	}
+
+	/** Settings: what is read fresh each time it opens, then the dialog. */
 	async function openSettings() {
-		const q = v?.quiz;
-		quizOptions = q ? { segment_size: q.segment_size, progression: q.progression, require_alphabetical: q.require_alphabetical } : null;
 		const c = v?.cascade;
-		cascadeOptions = c
-			? { segment_size: clampPrefill(c.segment_size, maxQuiz), progression: c.progression, require_alphabetical: c.require_alphabetical }
-			: null;
+		cascadeOptions = c ? { segment_size: clampPrefill(c.segment_size, maxQuiz), progression: c.progression } : null;
 		cascadeError = null;
+		offers = {};
+		settings.resetOffers();
+		applied = null;
+		presetId = '';
+		presetName = '';
+		presetSaved = null;
+		presetError = null;
+		renaming = null;
 		if (db) {
-			atLimit = (await allCascades(db)).length >= session.cascadeLimit;
-			await readKeep();
+			// Duplicate makes a new cascade, which needs room; the server checks the exact figure.
+			const server = await getMeta(db, 'server');
+			atLimit = (server.storage_bytes ?? 0) >= (server.max_storage_bytes ?? DEFAULT_STORAGE_LIMIT);
+			settings.reach = (await reachable(db)).length;
+			presets = await presetList(db);
 		}
 		settingsOpen = true;
 	}
 
-	/** Brings a section of Preferences into view, from the dialog's index. */
-	function jump(section: string) {
-		document.getElementById(section)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+	/** The cascade's quiz options, which every level reads, the one in progress included: saved as soon as one is changed. */
+	async function saveCascadeOptions(o: QuizOptions) {
+		const c = v?.cascade;
+		if (!c) return;
+		const fields: CascadeSettings = {};
+		if (o.segment_size !== c.segment_size) fields.segment_size = o.segment_size;
+		if (o.progression !== c.progression) fields.progression = o.progression;
+		await setCascade(fields, 'levels');
 	}
 
-	async function saveQuizOptions() {
-		const q = v?.quiz;
-		if (!q || !quizOptions) return;
-		const op: Record<string, unknown> = { type: 'set_quiz_options', quiz_id: q.id };
-		if (quizOptions.segment_size !== q.segment_size) op.segment_size = quizOptions.segment_size;
-		if (quizOptions.progression !== q.progression) op.progression = quizOptions.progression;
-		if (quizOptions.require_alphabetical !== q.require_alphabetical) op.require_alphabetical = quizOptions.require_alphabetical;
-		if (Object.keys(op).length > 2) await write(op as unknown as NewOp);
-		settingsOpen = false;
+	/** After a change to this cascade alone, the offer to use it for every cascade. */
+	async function offer(key: string, fields: CascadeSettings) {
+		if (!db || !Object.keys(fields).length) return;
+		const reach = (await reachable(db)).length;
+		offers = { ...offers, [key]: { fields, reach, serial: ++offerSerial } };
 	}
 
-	async function readKeep() {
-		if (!db) return;
-		const keep = await getMeta(db, 'keep_offline');
-		kept = { byUser: keep.includes(id), automatically: (await policy(db)).autoKept.has(id) };
-	}
-
-	async function toggleKeep(on: boolean) {
-		if (!db) return;
-		// Turning it on starts the download; the dialog does not wait for it.
-		const done = setKeepOffline(db, id, on, downloadManager());
-		kept = { ...kept, byUser: on, automatically: on && kept.automatically };
-		await done.catch(() => undefined);
-		await readKeep();
+	/** "all 12 cascades", when there are others. */
+	function widenings(o: Offer): Widening[] {
+		const d = db;
+		if (!d || o.reach < 2) return [];
+		return [
+			{
+				key: 'all',
+				label: `all ${o.reach} cascades`,
+				done: `Used for all ${o.reach} cascades`,
+				run: async () => {
+					await applyToAll(d, o.fields);
+					afterLocalWrite();
+					await refreshSide();
+					await player?.load(true);
+				}
+			}
+		];
 	}
 
 	/**
@@ -417,21 +722,137 @@
 			el.value = String(c.clear_threshold);
 			return;
 		}
-		if (n !== c.clear_threshold) await write({ type: 'set_cascade_options', cascade_id: c.id, clear_threshold: n });
+		if (n === c.clear_threshold) return;
+		await setCascade({ clear_threshold: n });
 	}
 
-	async function saveCascadeOptions() {
+	/**
+	 * Applies the preset chosen (§ Settings → Presets): its settings for this
+	 * cascade on this device, with the offer to make them more widely, and its
+	 * rules for this cascade, with the offer to use them for every cascade.
+	 */
+	async function applyPreset() {
 		const c = v?.cascade;
-		if (!c || !cascadeOptions) return;
-		const op: Record<string, unknown> = { type: 'set_cascade_options', cascade_id: c.id };
-		if (cascadeOptions.segment_size !== c.segment_size) op.segment_size = cascadeOptions.segment_size;
-		if (cascadeOptions.progression !== c.progression) op.progression = cascadeOptions.progression;
-		if (cascadeOptions.require_alphabetical !== c.require_alphabetical) op.require_alphabetical = cascadeOptions.require_alphabetical;
-		if (Object.keys(op).length > 2) await write(op as unknown as NewOp);
-		settingsOpen = false;
+		const p = presets.find((o) => o.id === presetId);
+		if (!db || !c || !p) return;
+		applied = null;
+		player?.settingsChanged();
+		const values = Object.fromEntries(SETTING_KEYS.map((k) => [k, p.settings[k] ?? null]));
+		let n = await settings.applyValues('preset', values);
+		const rules = rulesToApply(c, p);
+		if (Object.keys(rules).length) {
+			if (!(await write({ type: 'set_cascade_options', cascade_id: c.id, ...rules } as NewOp))) return;
+			n += Object.keys(rules).length;
+			await offer('preset-rules', rules);
+		}
+		// The card may now be typed or hold more.
+		await player?.modeChanged();
+		// The forms show what the cascade has now.
+		cascadeOptions = v?.cascade
+			? { segment_size: clampPrefill(v.cascade.segment_size, maxQuiz), progression: v.cascade.progression }
+			: cascadeOptions;
+		formKey++;
+		applied = n ? `Applied “${p.name}”: ${n} setting${n === 1 ? '' : 's'} changed.` : `This cascade already matches “${p.name}”.`;
+	}
+
+	/**
+	 * Save as preset: every setting as this cascade shows it on this device, and
+	 * its rules. Under the name typed, or over `over`, one of the user's
+	 * presets chosen from the list; a name already taken, or a preset
+	 * overwritten, asks first, then replaces that preset.
+	 */
+	async function saveAsPreset(over: Preset | null = null) {
+		const c = v?.cascade;
+		if (!db || !c || presetBusy) return;
+		const name = over ? over.name : presetName.trim();
+		presetSaved = null;
+		presetError = over ? null : presetNameError(name, null, presets);
+		if (presetError) return;
+		if (!navigator.onLine) {
+			presetError = 'Saving a preset needs a connection.';
+			return;
+		}
+		const same = over ?? presets.find((o) => !isDefaults(o) && o.name === name);
+		if (same) {
+			const ok = await confirmAction({
+				title: `Replace your preset “${name}”?`,
+				body: 'It will hold this cascade’s settings as they are on this device, and its rules. Cascades made with it keep their settings.',
+				action: 'Replace'
+			});
+			if (!ok) return;
+		}
+		presetBusy = true;
+		try {
+			await savePreset(db, presetFrom(same?.id ?? crypto.randomUUID(), name, settings.value, c));
+			presets = await presetList(db);
+			presetSaved = same ? `Replaced “${name}”.` : `Saved “${name}”.`;
+			if (!over) presetName = '';
+			afterLocalWrite();
+		} catch (e) {
+			presetError = presetFailure(e, 'Saving a preset', 'saved');
+		} finally {
+			presetBusy = false;
+		}
+	}
+
+	async function renameThePreset(p: Preset) {
+		if (!db || presetBusy) return;
+		const name = renameTo.trim();
+		presetSaved = null;
+		if (name === p.name) {
+			renaming = null;
+			return;
+		}
+		presetError = presetNameError(name, p.id, presets);
+		if (presetError) return;
+		if (!navigator.onLine) {
+			presetError = 'Renaming a preset needs a connection.';
+			return;
+		}
+		presetBusy = true;
+		try {
+			await renamePreset(db, p.id, name);
+			presets = await presetList(db);
+			presetSaved = `Renamed “${p.name}” to “${name}”.`;
+			renaming = null;
+			afterLocalWrite();
+		} catch (e) {
+			presetError = presetFailure(e, 'Renaming a preset', 'renamed');
+		} finally {
+			presetBusy = false;
+		}
+	}
+
+	async function removePreset(p: Preset) {
+		if (!db || presetBusy) return;
+		presetSaved = null;
+		presetError = null;
+		const ok = await confirmAction({
+			title: `Delete the preset “${p.name}”?`,
+			body: 'Cascades made with it, or that it was applied to, keep their settings.',
+			action: 'Delete'
+		});
+		if (!ok) return;
+		if (!navigator.onLine) {
+			presetError = 'Deleting a preset needs a connection.';
+			return;
+		}
+		presetBusy = true;
+		try {
+			await deletePreset(db, p.id);
+			presets = await presetList(db);
+			if (presetId === p.id) presetId = '';
+			presetSaved = `Deleted “${p.name}”.`;
+			afterLocalWrite();
+		} catch (e) {
+			presetError = presetFailure(e, 'Deleting a preset', 'deleted');
+		} finally {
+			presetBusy = false;
+		}
 	}
 
 	async function restore() {
+		cascadeError = null;
 		await write({ type: 'restore_cascade', cascade_id: id });
 	}
 
@@ -445,8 +866,7 @@
 			action: 'Move to Trash'
 		});
 		if (!ok) return;
-		await write({ type: 'trash_cascade', cascade_id: id });
-		await goto('/cascades');
+		if (await write({ type: 'trash_cascade', cascade_id: id })) await goto('/');
 	}
 
 	/** Deleting a level (PLAN.md § Deleting a level): to the Trash, the levels below it up one. */
@@ -458,8 +878,7 @@
 		const ok = await confirmAction({
 			title: `Delete Level ${r.level}?`,
 			body: `Its ${r.size.toLocaleString()} ${r.size === 1 ? 'question goes' : 'questions go'} to the Trash, where you can restore the level for ${days} days.${moves}`,
-			action: 'Delete level',
-			destructive: true
+			action: 'Delete level'
 		});
 		if (!ok) return;
 		await write({ type: 'trash_quiz', quiz_id: r.quiz.id });
@@ -467,32 +886,103 @@
 
 	let starting = $state<{ stage: 'server' | 'device'; progress: number; count: number | null } | null>(null);
 
-	async function startOver() {
+	/** Settings → Duplicate cascade: a new cascade from the same filters and settings, at Level 1. */
+	/**
+	 * Renames this cascade (§ Settings → Name). Online only: the server checks
+	 * the name against the account's other cascades at once, then this device
+	 * shows it everywhere, and the others pull it at their next sync.
+	 */
+	async function rename(input: HTMLInputElement) {
+		const c = v?.cascade;
+		if (!db || !c) return;
+		const name = input.value.trim();
+		nameError = null;
+		nameSaved = false;
+		if (name === c.name) {
+			input.value = c.name;
+			return;
+		}
+		if (!name) {
+			nameError = 'A cascade needs a name.';
+			input.value = c.name;
+			return;
+		}
+		if (!navigator.onLine) {
+			nameError = 'Renaming a cascade needs a connection.';
+			return;
+		}
+		try {
+			const { device_id } = await getMeta(db, 'device');
+			// The same name sent again is answered the same, so a retry is safe.
+			const r = await sendWithRetry(() =>
+				api.post<{ cascade: { name: string } }>(`/api/cascades/${id}/name`, { name, device_id })
+			);
+			await storeRenamed(db, id, r.cascade.name);
+			input.value = r.cascade.name;
+			nameSaved = true;
+			afterLocalWrite();
+			await player?.load(true);
+		} catch (e) {
+			const field = e instanceof ApiError ? e.fieldErrors.find((f) => f.field === 'name') : undefined;
+			if (field) nameError = field.message;
+			else if (isRetriable(e)) nameError = 'Renaming a cascade needs a connection.';
+			else nameError = 'The cascade could not be renamed. Try again.';
+		}
+	}
+
+	async function duplicate() {
 		if (!db || !session.userId) return;
 		const ok = await confirmAction({
-			title: `Start “${v?.cascade?.name ?? 'this cascade'}” over?`,
-			body: 'This makes a new cascade of the same words, with the same threshold and options, starting from Level 1. This one stays as it is, and counts toward your cascade limit until you move it to the Trash.',
-			action: 'Start over'
+			title: `Duplicate “${v?.cascade?.name ?? 'this cascade'}”?`,
+			body: `This makes a new cascade from the same filters, with the same threshold and options, starting at Level 1. It takes this cascade’s name with the next free number after it. This cascade isn’t changed. You’ll have both, and each counts toward your storage until it is deleted from the Trash.`,
+			action: 'Duplicate'
 		});
 		if (!ok) return;
 		const { device_id } = await getMeta(db, 'device');
-		const body = { id: crypto.randomUUID(), source_quiz_id: crypto.randomUUID(), device_id, at: new Date().toISOString() };
-		starting = { stage: 'server', progress: 0, count: null };
+		// The copy starts with this cascade's settings as they are on this device, on every device.
+		const shown = Object.fromEntries(SETTING_KEYS.map((k) => [k, settings.value[k]]));
+		const body = { id: crypto.randomUUID(), source_quiz_id: crypto.randomUUID(), device_id, at: new Date().toISOString(), settings: shown };
 		cascadeError = null;
+		if (!navigator.onLine) {
+			cascadeError = 'Duplicating a cascade needs a connection.';
+			return;
+		}
+		starting = { stage: 'server', progress: 0, count: null };
 		try {
-			const created = await api.post<Created>(`/api/cascades/${id}/start-over`, body);
+			// The server copies the rules it holds: one changed here and not yet
+			// sent is sent first, and waited for a few seconds.
+			await sendPending(db, id);
+			// Retried with the same ids on a 5xx, a 429 or a dropped connection, as
+			// Create Cascade is (builder/create.ts): the server answers a repeat
+			// with the cascade it already made.
+			const created = await sendWithRetry(() => api.post<Created>(`/api/cascades/${id}/duplicate`, body));
 			starting = { stage: 'device', progress: 0, count: Number(created.source_quiz.question_count) };
 			await storeCreated(db, created, new Date(), (f) => starting && (starting.progress = f));
 			settingsOpen = false;
 			await goto(`/cascades/${body.id}`);
-		} catch {
-			cascadeError = 'Start over needs a connection.';
+		} catch (e) {
+			if (e instanceof ApiError && e.code === 'storage_limit') {
+				const b = e.body as { used: number; limit: number; needed: number };
+				// Refused before the search ran (the account is already full), the server knows no size to name.
+				cascadeError =
+					b.needed > 0
+						? `Duplicating needs about ${formatBytes(b.needed)}, and ${formatBytes(Math.max(0, b.limit - b.used))} of your storage is free. Empty the Trash or delete cascades to make room.`
+						: `Your storage is full: ${formatBytes(b.used)} of ${formatBytes(b.limit)} is used. Empty the Trash or delete cascades to make room.`;
+			} else if (e instanceof ApiError && e.code === 'empty') {
+				// The search is run again, on today's catalog: trying again finds the same.
+				cascadeError = 'This cascade’s search matches nothing now, so there is nothing to duplicate.';
+			} else if (e instanceof ApiError && e.code === 'over_cap') {
+				cascadeError = `This cascade’s search now matches ${(e.body as { count: number }).count.toLocaleString()} questions, more than a cascade may hold.`;
+			} else if (isRetriable(e)) cascadeError = 'Duplicating a cascade needs a connection.';
+			// The server refused it, or this device could not store it: not the connection.
+			else cascadeError = 'The cascade could not be duplicated. Try again.';
 		} finally {
 			starting = null;
 		}
 	}
 
-	function keepStudying() {
+	/** The completion screen's Start over: another pass of this cascade, whose Source quiz the finish has reset. */
+	function startOver() {
 		player?.dismissCompletion();
 	}
 </script>
@@ -515,7 +1005,35 @@
 		{#if card.key === null}
 			<p class="text-center text-muted-foreground">This question needs a connection.</p>
 		{:else}
-			<div class="text-center font-semibold" style={textStyle(dsp.question_font, dsp.question_size_px, dsp.question_spacing)} data-question><TileText text={card.key} /></div>
+			{@const hooked = v.cascade?.quiz_type === 'definition' && dsp.hooks_on_question ? card.word : null}
+			{#if hooked}
+				<!-- A Definition card shows its word once (hooks_on_question): here, with its hooks and
+				     inner hooks once the answer is shown. As in an answer (AnswerView), the two sides are
+				     always equally wide, so the word is centred whatever its hooks, before the reveal and
+				     after, and hooks too wide for their half wrap in it; fit() sets --question-fit on the
+				     wrapper, whose style Svelte leaves alone. -->
+				<div data-hooked-question>
+					<div
+						class="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center font-semibold"
+						style={`${questionFitted(textStyle(dsp.question_font, dsp.question_size_px, dsp.question_spacing))} column-gap: calc(0.25rem * var(--question-fit, 1));`}
+						data-question
+					>
+						<span class="justify-self-end text-right font-normal text-foreground {hookWrap}" style={questionHookStyle} data-hooks="front">
+							<span class:invisible={!card.revealed} aria-hidden={!card.revealed}><TileText text={hooked.front_hooks} lower /></span>
+						</span>
+						<span class="whitespace-nowrap">
+							<span class:invisible={!(card.revealed && hooked.front_inner)} aria-hidden={!(card.revealed && hooked.front_inner)}>·</span><TileText
+								text={card.key}
+							/><span class:invisible={!(card.revealed && hooked.back_inner)} aria-hidden={!(card.revealed && hooked.back_inner)}>·</span>
+						</span>
+						<span class="justify-self-start font-normal text-foreground {hookWrap}" style={questionHookStyle} data-hooks="back">
+							<span class:invisible={!card.revealed} aria-hidden={!card.revealed}><TileText text={hooked.back_hooks} lower /></span>
+						</span>
+					</div>
+				</div>
+			{:else}
+				<div class="text-center font-semibold" style={textStyle(dsp.question_font, dsp.question_size_px, dsp.question_spacing)} data-question><TileText text={card.key} /></div>
+			{/if}
 			<!-- The answer space: typed words as they are found, bare, then the whole answer on the reveal. -->
 			<div class="mt-6" bind:this={answerBox}>
 				{#if card.revealed}
@@ -525,37 +1043,33 @@
 						<AnswerView
 							quizType={v.cascade!.quiz_type}
 							answer={card.answer}
-							{prefs}
+							settings={dsp}
 							found={card.typed?.found ?? null}
 							font={dsp.answer_font}
 							size={dsp.answer_size_px}
 							spacing={dsp.answer_spacing}
 							definition={{ font: dsp.definition_font, size: dsp.definition_size_px, spacing: dsp.definition_spacing }}
-							word={card.word}
+							definitionWidth={dsp.definition_width_px}
+							hookSize={dsp.hook_size_px}
+							word={hooked ? null : card.word}
 						/>
 					{/if}
 				{:else if card.typed}
 					<AnswerView
 						quizType={v.cascade!.quiz_type}
 						answer={card.answer}
-						{prefs}
+						settings={dsp}
 						typing={card.typed.found}
+						entered={lastFound}
 						font={dsp.answer_font}
 						size={dsp.answer_size_px}
 						spacing={dsp.answer_spacing}
 					/>
 				{/if}
-				{#if card.typed && (card.typed.outOfOrder.length || card.typed.wrong.length)}
-					<div class="mt-4 space-y-1 text-center text-sm text-destructive">
-						{#if card.typed.outOfOrder.length}
-							<p>Out of order: {#each card.typed.outOfOrder as w, i (w)}{#if i}, {/if}<TileText text={w} />{/each}</p>
-						{/if}
-						{#if card.typed.wrong.length}
-							<ul class="flex flex-wrap justify-center gap-x-3" aria-label="Not answers">
-								{#each card.typed.wrong as w, i (i)}<li class="line-through">{w}</li>{/each}
-							</ul>
-						{/if}
-					</div>
+				{#if card.typed?.outOfOrder.length}
+					<p class="mt-4 text-center text-sm text-destructive">
+						Out of order: {#each card.typed.outOfOrder as w, i (w)}{#if i}, {/if}<TileText text={w} />{/each}
+					</p>
 				{/if}
 			</div>
 			{#if card.revealed}
@@ -571,8 +1085,8 @@
 		{/if}
 		{#if v.storage}
 			<div class="mt-2 text-center text-sm">
-				Free space by turning Keep offline off or removing another account’s data on the
-				<a class="underline" href="/account">Account page</a>.
+				This device is full. Free space by deleting cascades you no longer need, or by logging in to
+				another account used here and logging out with its data removed.
 				<Button size="sm" variant="outline" onclick={() => player?.retryStorage()}>Try again</Button>
 			</div>
 		{/if}
@@ -583,15 +1097,36 @@
 	{#if !v || v.status === 'loading'}
 		{@render waiting('Loading…')}
 	{:else if v.status === 'downloading'}
-		{@render waiting('Getting this level ready…', 'Its questions are downloading to this device. You can start as soon as they are here.')}
+<div class="mx-auto flex max-w-sm flex-col items-center gap-3 text-muted-foreground" role="status" aria-busy="true">
+			<p class="text-foreground">Getting this level ready…</p>
+			<!-- A first open's share done (PLAN.md § Downloads: "behind a short progress indicator"). -->
+			<div
+				class="h-2 w-64 max-w-full overflow-hidden rounded-full bg-muted"
+				role="progressbar"
+				aria-label="Getting this level ready"
+				aria-valuemin={0}
+				aria-valuemax={100}
+				aria-valuenow={v.downloadProgress === null ? undefined : Math.round(v.downloadProgress * 100)}
+				data-download-progress
+			>
+				{#if v.downloadProgress === null}
+					<div class="h-full w-1/3 animate-pulse rounded-full bg-foreground/40"></div>
+				{:else}
+					<div class="h-full bg-foreground/60 transition-[width]" style={`width: ${v.downloadProgress * 100}%`}></div>
+				{/if}
+			</div>
+			<p class="min-h-5 text-sm tabular-nums">{v.downloadProgress === null ? '' : `${Math.floor(v.downloadProgress * 100)}%`}</p>
+			<p class="text-center text-sm">Its questions are downloading to this device. You can start as soon as they are here.</p>
+		</div>
 	{:else if v.status === 'needs_connection'}
 		<p class="text-muted-foreground">This cascade needs a connection to download.</p>
 	{:else if v.status === 'gone'}
 		<p class="text-muted-foreground">This cascade is not on this device.</p>
-		<Button href="/cascades" variant="outline" class="mt-4">Cascades</Button>
+		<Button href="/" variant="outline" class="mt-4">Cascades</Button>
 	{:else if v.status === 'trashed'}
 		<p>This cascade is in the Trash.</p>
 		<Button class="mt-4" onclick={restore}>Restore</Button>
+		{#if cascadeError}<p class="mt-2 text-sm text-destructive" role="alert">{cascadeError}</p>{/if}
 		<div class="mt-6"><CascadeLadder {rows} /></div>
 	{/if}
 {/snippet}
@@ -603,51 +1138,208 @@
 		{@const typed = v.card.typed}
 		<div class="shrink-0 border-t bg-background px-4 py-3">
 			{#if mobile && typedFocused}
-				<!-- The on-screen keyboard covers the zones: three buttons sit above it. -->
-				<div class="mb-2 flex justify-around">
+				<!-- The on-screen keyboard covers the zones: two buttons sit above it. There is no
+				     Toggle: the bar is gone once the answer is shown, and before that Show / Next
+				     already gives the card up. -->
+				<div class="mb-2 flex justify-around" data-typed-actions>
 					<Button variant="outline" onmousedown={(e: MouseEvent) => e.preventDefault()} onclick={() => act('previous')}>Previous</Button>
 					<Button variant="outline" onmousedown={(e: MouseEvent) => e.preventDefault()} onclick={() => act('show_next')}>Show / Next</Button>
-					<Button variant="outline" onmousedown={(e: MouseEvent) => e.preventDefault()} onclick={() => act('toggle_grade')}>Toggle</Button>
 				</div>
 			{/if}
 			<div class="mx-auto max-w-sm space-y-1">
-				{#if v.quiz?.require_alphabetical && typed.found.length}
+				{#if dsp.require_alphabetical && typed.found.length}
 					<p class="text-center text-xs text-muted-foreground">after <TileText text={typed.found.at(-1) ?? ''} /></p>
 				{/if}
 				<input
 					bind:this={typedInput}
 					bind:value={typedText}
 					onkeydown={onTypedKey}
+					oninput={() => (typedWrong = false)}
 					onfocus={() => (typedFocused = true)}
 					onblur={() => (typedFocused = false)}
-					class="w-full rounded-md border bg-background px-3 py-2 text-center uppercase"
+					class="w-full rounded-md border px-3 py-2 text-center uppercase {typedWrong
+						? 'border-red-600 bg-red-600/15 ring-2 ring-red-600 outline-none'
+						: 'bg-background'}"
+					data-wrong={typedWrong || undefined}
+					aria-invalid={typedWrong || undefined}
 					aria-label="Type an answer"
 					autocomplete="off"
 					autocapitalize="characters"
 					spellcheck="false"
 				/>
-				<!-- Kept when empty, so a note appearing never moves the input. -->
+				<!-- The last entry the card took, green if right and red if wrong; then any note.
+				     Both kept when empty, so neither appearing ever moves the input. -->
+				<p
+					class="min-h-6 text-center font-semibold tracking-wide {lastEntry?.correct ? 'text-green-600' : 'text-red-600'}"
+					data-last-entry={lastEntry ? (lastEntry.correct ? 'correct' : 'wrong') : undefined}
+					aria-live="polite"
+				>
+					{#if lastEntry}<span class="sr-only">{lastEntry.correct ? 'Right:' : 'Wrong:'}</span> {lastEntry.text}{/if}
+				</p>
 				<p class="min-h-4 text-center text-xs text-muted-foreground" role="status">{card.note ?? ''}</p>
 			</div>
 		</div>
 	{/if}
 {/snippet}
 
+{#snippet menuItems()}
+	<!-- The player's menu: on the desktop a panel beside the quiz, on a phone a sheet over it. -->
+	<div class="mb-2 flex items-center justify-between">
+		<a href="/" class="font-semibold">Acrodont</a>
+		<button class="rounded px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground" onclick={() => (menuOpen = false)} aria-label="Hide menu" title="Hide menu">«</button>
+	</div>
+	{#if session.isAdmin}<a class="rounded px-2 py-1 hover:bg-muted max-sm:py-2" href="/admin">Admin</a>{/if}
+	<a class="rounded px-2 py-1 hover:bg-muted max-sm:py-2" href="/account">Account</a>
+	<button
+		class="rounded px-2 py-1 text-left hover:bg-muted max-sm:py-2"
+		onclick={() => {
+			if (!desktop) menuOpen = false;
+			openSearch();
+		}}
+		title={searchKeys}>Search</button
+	>
+	<button
+		class="rounded px-2 py-1 text-left hover:bg-muted max-sm:py-2"
+		onclick={() => {
+			if (!desktop) menuOpen = false;
+			void openSettings();
+		}}>Settings</button
+	>
+{/snippet}
+
+{#snippet searchButton(cls: string)}
+	<button
+		class="{cls} z-10 rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+		onclick={openSearch}
+		aria-label="Search"
+		title={searchKeys}
+		data-open-search><SearchIcon class="size-4" /></button
+	>
+{/snippet}
+
+{#snippet searchLayer()}
+	<!-- The Search page as it is at /search, header and all, over the whole player. -->
+	{#if (searchMounted || searchOpen) && v?.cascade}
+		<div bind:this={searchLayerEl} class="fixed inset-0 z-30 overflow-hidden bg-background" class:hidden={!searchOpen} data-search-layer>
+			<AppHeader path="/search" />
+			<SearchPage quiz={{ id, lexicon: v.cascade.lexicon, bindings: dsp.bindings, active: searchOpen, back: closeSearch }} />
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet statusBar()}
+	<!-- The status bar keeps its place when hidden, with only its Show button (and the sync
+	     status when something needs attention), so hiding it never changes the quiz area
+	     or its grade border. -->
+	<footer class="shrink-0 border-t text-sm" class:border-transparent={dsp.status_bar_hidden}>
+		<div class="h-0.5" class:bg-muted={!dsp.status_bar_hidden} aria-hidden="true">
+			{#if !dsp.status_bar_hidden}<div class="h-full bg-foreground/50" style={`width: ${progress}%`}></div>{/if}
+		</div>
+		<!-- The Show / Hide button, then the rest, which on a phone wraps to a second line
+		     rather than leave anything out; that line starts under the first item, not under
+		     the button. -->
+		<div class="flex min-h-11 items-start gap-x-5 py-2 pr-6 pl-3 max-sm:gap-x-2 max-sm:pr-3 max-sm:pl-1">
+			{#if dsp.status_bar_hidden}
+				<button
+					class="mt-0.5 shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+					onclick={() => settings.change('status_bar_hidden', false)}
+					aria-label="Show status bar"
+					title="Show status bar"><PanelBottomOpenIcon class="size-4" /></button
+				>
+			{:else}
+				<button
+					class="mt-0.5 shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+					onclick={() => settings.change('status_bar_hidden', true)}
+					aria-label="Hide status bar"
+					title="Hide status bar"><PanelBottomCloseIcon class="size-4" /></button
+				>
+			{/if}
+			<div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 leading-7 max-sm:gap-x-3">
+				{#if !dsp.status_bar_hidden && v?.quiz && v.cascade && levelQuiz}
+					{#snippet levelRow(cell: string)}
+						<!-- On a phone a row is one line (PLAN.md § Desktop layout): its name short ("Level 2/3"),
+						     its pass only from pass 2 on, the position without the share graded (the progress
+						     line above the bar shows it), and the share correct whole. -->
+						<div class="flex gap-x-1 {cell}" data-status-row="level">
+							<p class="font-medium">Level {ofTotal(levelQuiz.level, v!.cascade!.depth)}</p>
+							{#if phoneBar && levelQuiz.attempt > 1}<span class="text-muted-foreground">· Pass {levelQuiz.attempt}</span>{/if}
+						</div>
+						<p class="text-muted-foreground max-sm:hidden {cell ? 'whitespace-nowrap' : ''}">Pass {levelQuiz.attempt}</p>
+						<p class={cell ? 'whitespace-nowrap' : ''} title="The card shown, and the share of the level graded in this pass">
+							<!-- The count in its own element, apart from its percentage: it is read on its own. -->
+							<!-- data-played-position marks the position of the quiz being played: this one, or the Segment row's during a drill. -->
+							<span data-played-position={v?.bar?.played === false ? undefined : ''}>{levelPos + 1} / {levelQuiz.question_count}</span>
+							{#if !phoneBar}<span class="text-muted-foreground">({pct(gradedPct)})</span>{/if}
+						</p>
+						<p
+							class={cell ? 'whitespace-nowrap' : ''}
+							title={`Correct and missed in this pass, and the share correct: the level clears at ${v!.cascade!.clear_threshold}%`}
+						>
+							<span>{levelQuiz.correct_count} ✓ {levelQuiz.missed_count} ✗</span>
+							{#if correctPct !== null}
+								<span class:text-green-600={onTrack} class:text-red-600={onTrack === false} data-on-track={onTrack}
+									>({phoneBar ? wholePct(levelQuiz.correct_count, levelQuiz.missed_count) : pct(correctPct)})</span
+								>
+							{/if}
+						</p>
+					{/snippet}
+					{#if segment}
+						<!-- A level studied in segments: the Segment row under the Level row, its figures in
+						     the same columns so the two read against each other. On a phone each row is one
+						     line; where the rows are wider than the bar, as six-digit counts are on a 360px
+						     screen, each name takes a line of its own, then each figure too (stackWhenTooWide).
+						     A drill of the segment's misses is the segment's next pass: the Level row stays on the level. -->
+						<div
+							class="group grid grid-cols-[auto_auto_auto] justify-start gap-x-3 tabular-nums max-sm:data-[stacked=all]:grid-cols-[auto] max-sm:data-[stacked=name]:grid-cols-[auto_auto] sm:grid-cols-[auto_auto_auto_auto] sm:gap-x-5"
+							data-status-rows
+							{@attach stackWhenTooWide}
+						>
+							{@render levelRow('max-sm:group-data-stacked:col-span-full whitespace-nowrap')}
+							<div class="flex gap-x-1 whitespace-nowrap max-sm:group-data-stacked:col-span-full" data-status-row="segment">
+								<p class="font-medium">Segment {ofTotal(segment.segment, segment.total)}</p>
+								{#if phoneBar && segment.pass > 1}<span class="text-muted-foreground">· Pass {segment.pass}</span>{/if}
+							</div>
+							<p class="whitespace-nowrap text-muted-foreground max-sm:hidden" title="1 is the segment itself; each drill of its misses is the next pass">
+								Pass {segment.pass}
+							</p>
+							<p class="whitespace-nowrap" title="The card shown, and the share of the segment graded in this pass">
+								<span data-played-position={v?.bar?.played === false ? '' : undefined}>{segment.position} / {segment.length}</span>
+								{#if !phoneBar}<span class="text-muted-foreground">({pct(segmentGradedPct)})</span>{/if}
+							</p>
+							<p class="whitespace-nowrap" title="Correct and missed in this segment, and the share correct: what is missed is drilled before the next segment">
+								<span>{segment.correct} ✓ {segment.missed} ✗</span>
+								{#if segmentCorrectPct !== null}<span class="text-muted-foreground"
+										>({phoneBar ? wholePct(segment.correct, segment.missed) : pct(segmentCorrectPct)})</span
+									>{/if}
+							</p>
+						</div>
+					{:else}
+						{@render levelRow('')}
+					{/if}
+					{#if foundCount}<p>{foundCount}</p>{/if}
+				{/if}
+				<!-- At the bar's foot when the figures take several lines, not halfway up them. -->
+				<!-- On a phone an everyday status is its dot alone, its word a tap away (SyncStatus). -->
+				<div class="ml-auto self-end"><SyncStatus compact above quiet={dsp.status_bar_hidden || dsp.sync_status_hidden} /></div>
+			</div>
+		</div>
+	</footer>
+{/snippet}
+
+{#snippet phoneBanner()}
+	<!-- On a phone the banner follows the question in the page, so it never covers it, however
+	     tall the banner or short the screen. Show clears it, and the answer takes its place. -->
+	{#if v?.banner}<p class="mx-auto mt-4 max-w-[90%] rounded-md bg-muted px-3 py-2 text-center text-sm" role="status">{v.banner}</p>{/if}
+{/snippet}
+
+{#snippet showMenu(cls: string)}
+	<button class="{cls} z-10 rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground" onclick={() => (menuOpen = true)} aria-label="Show menu" title="Show menu">☰</button>
+{/snippet}
+
 {#if desktop}
-	<div class="flex h-screen">
+	<div class="flex h-screen" inert={searchOpen}>
 		{#if menuOpen}
-			<nav class="flex w-48 shrink-0 flex-col gap-1 border-r p-4 text-sm" aria-label="Player menu">
-				<div class="mb-2 flex items-center justify-between">
-					<a href="/cascades" class="font-semibold">Acrodont</a>
-					<button class="rounded px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground" onclick={() => (menuOpen = false)} aria-label="Hide menu" title="Hide menu">«</button>
-				</div>
-				<a class="rounded px-2 py-1 hover:bg-muted" href="/cascades">Cascades</a>
-				<a class="rounded px-2 py-1 hover:bg-muted" href="/cascades/new">New cascade</a>
-				<a class="rounded px-2 py-1 hover:bg-muted" href="/trash">Trash</a>
-				{#if session.isAdmin}<a class="rounded px-2 py-1 hover:bg-muted" href="/admin">Admin</a>{/if}
-				<a class="rounded px-2 py-1 hover:bg-muted" href="/account">Account</a>
-				<button class="rounded px-2 py-1 text-left hover:bg-muted" onclick={openSettings}>Preferences</button>
-			</nav>
+			<nav class="flex w-48 shrink-0 flex-col gap-1 border-r p-4 text-sm" aria-label="Player menu">{@render menuItems()}</nav>
 		{/if}
 		<div class="relative flex min-w-0 flex-1 flex-col">
 			<!-- The quiz area: the only place mouse controls act; no selection, no context menu.
@@ -659,18 +1351,17 @@
 				style={`border-width: ${dsp.border_px}px; border-style: solid;`}
 				data-grade={gradeState ?? undefined}
 				aria-label="Quiz area"
-				onmousedown={(e) => e.button === 1 && e.preventDefault()}
-				onmouseup={onMouse}
+				onmousedown={onMouse}
 				oncontextmenu={(e) => e.preventDefault()}
 				onauxclick={(e) => e.preventDefault()}
 				onwheel={onWheel}
 			>
-				{#if !menuOpen}
-					<button class="absolute top-3 left-3 z-10 rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground" onclick={() => (menuOpen = true)} aria-label="Show menu" title="Show menu">☰</button>
-				{/if}
+				{#if !menuOpen}{@render showMenu('absolute top-3 left-3')}{/if}
+				{@render searchButton('absolute top-3 right-3')}
 				<div class="relative flex min-h-0 flex-1 flex-col items-center">
 					<div bind:this={fitArea} data-fit-area class="flex flex-1 flex-col items-center self-stretch overflow-y-auto px-8 pb-8" style={`padding-top: ${dsp.question_top_px}px;`}>
-						<div class="w-full max-w-4xl">
+						<!-- The whole width of the page: a definition's column runs to its right edge. -->
+						<div class="w-full">
 							{#if v?.status === 'ready'}{@render question()}{:else}<div class="text-center">{@render status()}</div>{/if}
 						</div>
 					</div>
@@ -678,233 +1369,161 @@
 				</div>
 				{@render typedBar(false)}
 			</div>
-			<!-- The status bar keeps its place when hidden, with only its Show button and the
-			     sync status, so hiding it never changes the quiz area or its grade border. -->
-			<footer class="shrink-0 border-t text-sm" class:border-transparent={dsp.status_bar_hidden}>
-				<div class="h-0.5" class:bg-muted={!dsp.status_bar_hidden} aria-hidden="true">
-					{#if !dsp.status_bar_hidden}<div class="h-full bg-foreground/50" style={`width: ${progress}%`}></div>{/if}
-				</div>
-				<div class="flex min-h-11 flex-wrap items-center gap-x-5 gap-y-1 py-2 pr-6 pl-3">
-					{#if dsp.status_bar_hidden}
-						<button
-							class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-							onclick={() => display.set({ status_bar_hidden: false })}
-							aria-label="Show status bar"
-							title="Show status bar"><PanelBottomOpenIcon class="size-4" /></button
-						>
-					{:else}
-						<button
-							class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-							onclick={() => display.set({ status_bar_hidden: true })}
-							aria-label="Hide status bar"
-							title="Hide status bar"><PanelBottomCloseIcon class="size-4" /></button
-						>
-						{#if v?.quiz && v.cascade}
-							<p class="font-medium">Level {v.quiz.level} of {v.cascade.depth}</p>
-							<p class="text-muted-foreground">Pass {v.quiz.attempt}</p>
-							<p title="The card shown, and the share of the level graded in this pass">
-								<!-- The count in its own element, apart from its percentage: it is read on its own. -->
-								<span>{(v.card?.pos ?? v.quiz.cursor) + 1} / {v.quiz.question_count}</span>
-								<span class="text-muted-foreground">({pct(gradedPct)})</span>
-							</p>
-							<p title={`Correct and missed in this pass, and the share correct: the level clears at ${v.cascade.clear_threshold}%`}>
-								<span>{v.quiz.correct_count} ✓ {v.quiz.missed_count} ✗</span>
-								{#if correctPct !== null}
-									<span class:text-green-600={onTrack} class:text-red-600={onTrack === false} data-on-track={onTrack}>({pct(correctPct)})</span>
-								{/if}
-							</p>
-							{#if run}<p class="text-muted-foreground">{run}</p>{/if}
-							{#if foundCount}<p>{foundCount}</p>{/if}
-						{/if}
-					{/if}
-					<div class="ml-auto"><SyncStatus /></div>
-				</div>
-			</footer>
+			{@render statusBar()}
 		</div>
 	</div>
 {:else}
-	<div class="flex h-dvh flex-col">
-		<!-- The header names the cascade; the quiz's status is in the bar at the bottom. -->
-		<header class="flex items-center justify-between gap-3 border-b px-3 py-2 text-sm">
-			<a href="/cascades" aria-label="Menu">☰</a>
-			<span class="min-w-0 truncate text-muted-foreground">{v?.cascade?.name ?? ''}</span>
-			<span class="flex items-center gap-3">
-				<button onclick={openSettings} aria-label="Preferences" title="Preferences">⚙</button>
-			</span>
-		</header>
+	<!-- A phone or tablet: the quiz, then typed mode's input, then the status bar, as on the
+	     desktop. The three actions are tap zones (the mobile_buttons setting): by default three
+	     columns, Previous, Toggle and Show / Next, each tapped anywhere in its third of the quiz
+	     area, with its label at the bottom; or the question, then three rows of buttons
+	     under it, Previous, Toggle and Show / Next, the last nearest the thumb. ☰ opens
+	     the menu, Settings with it. -->
+	<div class="flex h-dvh flex-col" inert={searchOpen}>
 		{#if v?.status === 'ready'}
-			<div class="relative flex min-h-0 flex-1 select-none" class:flex-col={!landscape} style="touch-action: manipulation">
-				{#if v.banner}<p class="absolute top-2 left-2 right-2 z-10 rounded-md bg-muted px-3 py-2 text-sm" role="status">{v.banner}</p>{/if}
-				<button class="text-muted-foreground" style={landscape ? 'width:20%' : 'height:15%'} onclick={() => act('previous')}>↶ Previous</button>
-				<div
-					bind:this={fitArea}
-					data-fit-area
-					class="overflow-y-auto p-4 {gradeBorder}"
-					style={`${landscape ? 'width:55%' : 'height:60%'}; border-width: ${dsp.border_px}px; border-style: solid;`}
-					data-grade={gradeState ?? undefined}
-					role="button"
-					tabindex="0"
-					onclick={(e) => !(e.target as HTMLElement).closest('input,button,a') && act('show_next')}
-					onkeydown={() => undefined}
-				>
-					{@render question()}
+			{#if dsp.mobile_buttons === 'rows'}
+				<div class="relative flex min-h-0 flex-1 select-none" class:flex-col={!landscape} style="touch-action: manipulation">
+					{@render showMenu('absolute top-1 left-1')}
+					{@render searchButton('absolute top-1 right-1')}
+					<div
+						bind:this={fitArea}
+						data-fit-area
+						class="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 {gradeBorder}"
+						style={`padding-top: ${Math.max(dsp.question_top_px, 40)}px; border-width: ${dsp.border_px}px; border-style: solid;`}
+						data-grade={gradeState ?? undefined}
+					>
+						{@render question()}
+						{@render phoneBanner()}
+					</div>
+					<!-- Show / Next at the bottom, nearest the thumb; in landscape the rows stand at
+					     the bottom of a column on the right. Each row is mobile_row_px tall. -->
+					<div class="flex shrink-0 flex-col text-muted-foreground {landscape ? 'w-2/5 justify-end' : ''}" data-zone="rows">
+						<button class="shrink-0 active:bg-muted/60" style={`height: ${dsp.mobile_row_px}px`} onclick={() => act('previous')}>↶ Previous</button>
+						<button class="shrink-0 active:bg-muted/60" style={`height: ${dsp.mobile_row_px}px`} onclick={() => act('toggle_grade')}>✓ ⇄ ✗ Toggle</button>
+						<button class="shrink-0 active:bg-muted/60" style={`height: ${dsp.mobile_row_px}px`} onclick={() => act('show_next')}>Show / Next ▸</button>
+					</div>
 				</div>
-				<button class="text-muted-foreground" style={landscape ? 'width:25%' : 'height:25%'} onclick={() => act('toggle_grade')}>✓ ⇄ ✗ Toggle</button>
-			</div>
-			{@render phoneStatusBar()}
+			{:else}
+				<div
+					class="relative flex min-h-0 flex-1 flex-col select-none {gradeBorder}"
+					style={`border-width: ${dsp.border_px}px; border-style: solid; touch-action: manipulation;`}
+					data-grade={gradeState ?? undefined}
+				>
+					{@render showMenu('absolute top-1 left-1')}
+					{@render searchButton('absolute top-1 right-1')}
+					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+					<div
+						bind:this={fitArea}
+						data-fit-area
+						data-zone="columns"
+						class="relative min-h-0 flex-1 overflow-y-auto px-4 pb-4"
+						style={`padding-top: ${Math.max(dsp.question_top_px, 40)}px;`}
+						onclick={tapColumn}
+					>
+						{@render question()}
+						{@render phoneBanner()}
+					</div>
+					<div class="relative grid shrink-0 grid-cols-3 text-sm text-muted-foreground">
+						<button class="h-14 active:bg-muted/60" onclick={() => act('previous')}>↶ Previous</button>
+						<button class="h-14 active:bg-muted/60" onclick={() => act('toggle_grade')}>✓ ⇄ ✗ Toggle</button>
+						<button class="h-14 active:bg-muted/60" onclick={() => act('show_next')}>Show / Next ▸</button>
+					</div>
+				</div>
+			{/if}
 			{@render typedBar(true)}
 		{:else}
-			<div class="p-6">{@render status()}</div>
+			<div class="relative min-h-0 flex-1 p-6">
+				{@render showMenu('absolute top-1 left-1')}
+				{@render searchButton('absolute top-1 right-1')}
+				<div class="pt-8">{@render status()}</div>
+			</div>
 		{/if}
+		{@render statusBar()}
 	</div>
+	{#if menuOpen}
+		<div class="fixed inset-0 z-40 bg-black/40" role="presentation" onclick={() => (menuOpen = false)}>
+			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+			<nav class="flex h-full w-64 max-w-[80%] flex-col gap-1 border-r bg-background p-4 text-sm" aria-label="Player menu" onclick={(e) => e.stopPropagation()}>
+				{@render menuItems()}
+			</nav>
+		</div>
+	{/if}
 {/if}
 
-{#snippet phoneStatusBar()}
-	<!-- The phone's status bar: the level, the card, and the score (the found
-	     count while typing), a tap opening the sheet with the rest. Hidden, it
-	     keeps its place with the sync dot and the button alone, so the zones
-	     never move. -->
-	{#if v?.quiz && v.cascade}
-		<footer class="shrink-0 border-t text-sm" class:border-transparent={dsp.status_bar_hidden}>
-			<div class="h-0.5" class:bg-muted={!dsp.status_bar_hidden} aria-hidden="true">
-				{#if !dsp.status_bar_hidden}<div class="h-full bg-foreground/50" style={`width: ${progress}%`}></div>{/if}
-			</div>
-			<button
-				class="flex h-11 w-full items-center gap-4 px-4 text-left tabular-nums"
-				data-status-bar
-				aria-haspopup="dialog"
-				aria-expanded={statusOpen}
-				onclick={() => (statusOpen = true)}
-			>
-				{#if !dsp.status_bar_hidden}
-					<span class="font-semibold" data-level>L{v.quiz.level}</span>
-					<span data-card-count>{(v.card?.pos ?? v.quiz.cursor) + 1} / {v.quiz.question_count}</span>
-					{#if foundCount}
-						<span>{foundCount}</span>
-					{:else if correctPct !== null}
-						<span class:text-green-600={onTrack} class:text-red-600={onTrack === false} data-on-track={onTrack}>{pct(correctPct)}</span>
-					{/if}
-				{:else}
-					<span class="sr-only">Show the quiz status</span>
-				{/if}
-				<span class="ml-auto flex items-center gap-3 text-muted-foreground">
-					<SyncStatus compact />
-					<ChevronUpIcon class="size-4" aria-hidden="true" />
-				</span>
-			</button>
-		</footer>
+{@render searchLayer()}
+
+{#snippet widen(key: string)}
+	{@const o = offers[key]}
+	{#if o}
+		<!-- Keyed by the change, so a second change starts a fresh offer. -->
+		{#key o.serial}<ApplyWider saved="Saved for this cascade" offers={widenings(o)} />{/key}
 	{/if}
 {/snippet}
 
-{#snippet statusRow(label: string, value: string)}
-	<div class="flex justify-between gap-4 border-b py-2.5">
-		<dt class="text-muted-foreground">{label}</dt>
-		<dd class="text-right">{value}</dd>
-	</div>
-{/snippet}
-
-{#snippet scopeHead(id: string, title: string, badge: string, text: string)}
-	<div class="space-y-1 border-b pb-2">
+{#snippet scopeHead(id: string, title: string, text: string)}
+	<!-- Each section opens with a bar of its own, so they read as separate. -->
+	<div class="-mx-6 space-y-1 border-y bg-muted/60 px-6 py-3">
 		<div class="flex flex-wrap items-center gap-2">
-			<h3 {id} class="text-base font-semibold">{title}</h3>
-			<span class="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">{badge}</span>
+			<h3 {id} class="text-lg font-semibold tracking-tight">{title}</h3>
+			<InfoTip {text} label="About these settings" />
 		</div>
-		<p class="text-xs text-muted-foreground">{text}</p>
 	</div>
 {/snippet}
 
-{#if statusOpen && v?.quiz && v.cascade}
-	{@const q = v.quiz}
-	<!-- The phone's quiz status, for the quiz being studied (a drill level's
-	     own numbers while it is drilled): everything the desktop status bar
-	     shows, and the clear threshold. -->
-	<div class="fixed inset-0 z-40 flex items-end justify-center bg-black/50" role="presentation" onclick={() => (statusOpen = false)}>
-		<div
-			class="max-h-full w-full max-w-lg overflow-y-auto rounded-t-2xl border-t bg-background px-5 pt-2 pb-6 text-sm tabular-nums"
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="status-sheet-title"
-			tabindex="-1"
-			onclick={(e) => e.stopPropagation()}
-			onkeydown={(e) => e.key === 'Escape' && (statusOpen = false)}
-		>
-			<div class="mx-auto mb-2 h-1 w-10 rounded-full bg-muted" aria-hidden="true"></div>
-			<div class="flex items-center justify-between">
-				<h2 id="status-sheet-title" class="text-lg font-semibold">Level {q.level} of {v.cascade.depth}</h2>
-				<button
-					bind:this={statusClose}
-					class="flex size-11 items-center justify-center text-muted-foreground"
-					onclick={() => (statusOpen = false)}
-					aria-label="Hide the quiz status"><ChevronDownIcon class="size-5" aria-hidden="true" /></button
-				>
-			</div>
-			<dl>
-				{@render statusRow('Pass', String(q.attempt))}
-				{@render statusRow('Card', `${(v.card?.pos ?? q.cursor) + 1} of ${q.question_count} · ${pct(gradedPct)} graded`)}
-				<div class="flex justify-between gap-4 border-b py-2.5">
-					<dt class="text-muted-foreground">Score</dt>
-					<dd class="text-right">
-						{q.correct_count} ✓ {q.missed_count} ✗{#if correctPct !== null}{' · '}<span class:text-green-600={onTrack} class:text-red-600={onTrack === false} data-on-track={onTrack}>{pct(correctPct)}</span>{/if}
-					</dd>
-				</div>
-				{@render statusRow('Clears at', `${v.cascade.clear_threshold}%`)}
-				{#if runInfo}{@render statusRow('Run', `${runInfo.run} of ${runInfo.total} · card ${runInfo.position} of ${runInfo.length}`)}{/if}
-				{#if foundCount}{@render statusRow('Found', foundCount)}{/if}
-			</dl>
-			<div class="flex items-center justify-between gap-4 pt-3">
-				<button
-					class="underline"
-					onclick={async () => {
-						statusOpen = false;
-						await openSettings();
-						await tick();
-						jump('prefs-cascade');
-					}}>Ladder</button
-				>
-				<SyncStatus />
-			</div>
-		</div>
+{#snippet subHead(id: string, title: string, text: string | null = null)}
+	<div class="flex items-center gap-1 pt-2">
+		<h4 {id} class="text-sm font-semibold">{title}</h4>
+		{#if text}<InfoTip {text} label="About these settings" />{/if}
 	</div>
-{/if}
+{/snippet}
 
 {#if settingsOpen}
 	<div class="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" role="presentation" onclick={() => (settingsOpen = false)}>
-		<!-- Everything that can be set from the player, in one place, grouped by
-		     where it applies; each group says so above its settings (SCOPE). -->
+		<!-- Every setting there is, in one place: this cascade's rules, which are
+		     always its own, and its presets, then the answer, display and control
+		     settings, each saved for this cascade on this device, with an offer to
+		     make the change more widely (§ Settings → Where a setting applies).
+		     Each setting is saved as soon as it is changed. -->
 		<div
 			class="flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-lg border bg-background shadow-lg"
 			role="dialog"
-			aria-label="Preferences"
+			aria-label="Settings"
 			tabindex="-1"
 			onclick={(e) => e.stopPropagation()}
 			onkeydown={(e) => e.key === 'Escape' && (settingsOpen = false)}
 		>
-			<div class="space-y-2 border-b px-6 pt-5 pb-3">
+			<div class="border-b px-6 pt-5 pb-3">
 				<div class="flex items-center justify-between gap-4">
-					<h2 class="text-lg font-semibold">Preferences</h2>
+					<h2 class="text-lg font-semibold">Settings</h2>
 					<Button variant="outline" size="sm" onclick={() => (settingsOpen = false)}>Close</Button>
 				</div>
-				<nav class="flex flex-wrap gap-1 text-xs" aria-label="Preferences sections">
-					{#each [
-						...(v?.cascade && v.quiz ? [['prefs-cascade', 'This cascade']] : []),
-						['prefs-every', 'Every cascade'],
-						['prefs-defaults', 'New cascades'],
-						['prefs-device', 'This device']
-					] as [target, label] (target)}
-						<button class="rounded-full border px-2.5 py-1 text-muted-foreground hover:bg-muted hover:text-foreground" onclick={() => jump(target)}>{label}</button>
-					{/each}
-				</nav>
 			</div>
-			<div class="space-y-8 overflow-y-auto px-6 py-5">
+			<div class="space-y-10 overflow-y-auto px-6 pb-6">
+				<p class="pt-4 text-sm text-muted-foreground" data-places-intro>{SCOPE.places}</p>
 				{#if v?.cascade && v.quiz}
 					{@const c = v.cascade}
-					<section class="space-y-4" aria-labelledby="prefs-cascade">
-						{@render scopeHead('prefs-cascade', 'This cascade', 'Synced', SCOPE.cascade)}
-						<p class="text-sm text-muted-foreground">
-							A level clears when a pass ends with at least <span class="font-medium text-foreground">{c.clear_threshold}%</span> correct.
-						</p>
+					<section class="space-y-4" aria-labelledby="settings-cascade">
+						{@render scopeHead('settings-cascade', 'This Cascade', SCOPE.cascade)}
+						<SettingRow label="Name" info={INFO.cascade_name} for="cascade-name">
+							<input
+								id="cascade-name"
+								class="w-72 max-w-full rounded-md border bg-background px-2 py-1"
+								type="text"
+								maxlength="200"
+								value={c.name}
+								aria-invalid={nameError ? 'true' : undefined}
+								oninput={() => {
+									nameError = null;
+									nameSaved = false;
+								}}
+								onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+								onchange={(e) => rename(e.currentTarget)}
+							/>
+						</SettingRow>
+						{#if nameError}<p class="text-sm text-destructive" role="alert">{nameError}</p>{/if}
+						{#if nameSaved}<p class="text-sm text-muted-foreground" role="status">✓ Renamed</p>{/if}
 						<div class="overflow-x-auto"><CascadeLadder {rows} onExport={(r) => goto(`/cascades/${id}/export?quiz=${r.quiz.id}`)} onDelete={deleteLevel} /></div>
-						<SettingRow label="Clear threshold (%)" info={INFO.clear_threshold} for="cascade-threshold" hint="For every level, the pass in progress included">
+						<SettingRow label="Clear threshold (%)" info={INFO.clear_threshold} for="cascade-threshold">
 							<input
 								id="cascade-threshold"
 								class="w-24 rounded-md border bg-background px-2 py-1"
@@ -916,79 +1535,123 @@
 								onchange={(e) => setThreshold(e.currentTarget)}
 							/>
 						</SettingRow>
-						{#if c.quiz_type === 'anagram'}
-							<!-- Typing answers is for anagram quizzes only, and each cascade keeps its own mode. -->
-							<SettingRow label="Answer mode for this cascade" info={INFO.answer_mode} for="player-mode">
-								<select id="player-mode" class="rounded border bg-background px-2 py-1" value={c.answer_mode} onchange={(e) => setAnswerMode(e.currentTarget.value as AnswerMode)}>
-									<option value="flashcard">Flashcard</option>
-									<option value="typed">Typed</option>
-								</select>
-							</SettingRow>
-						{/if}
-						{#if v.quiz && quizOptions}
-							<div class="space-y-3 rounded-md border p-4" role="group" aria-labelledby="prefs-level">
-								<h4 id="prefs-level" class="text-sm font-semibold">Level {v.quiz.level}, the level you are studying</h4>
-								<QuizOptionsForm
-									bind:options={quizOptions}
-									idPrefix="quiz-"
-									questionCount={v.quiz.question_count}
-									maxQuizQuestions={maxQuiz}
-									editing="quiz"
-									segmentChain={v.quiz.segment_chain}
-									source={v.quiz.origin === 'source'}
-									showAlphabetical={c.quiz_type === 'anagram'}
-								/>
-								<Button size="sm" onclick={saveQuizOptions}>Save this level’s options</Button>
-							</div>
-						{/if}
-						{#if cascadeOptions}
-							<div class="space-y-3 rounded-md border p-4" role="group" aria-labelledby="prefs-new-levels">
-								<div>
-									<h4 id="prefs-new-levels" class="text-sm font-semibold">Levels made from now on</h4>
-									<p class="text-xs text-muted-foreground">
-										Each new level this cascade makes from your misses starts with these. Levels it already has keep their own.
-									</p>
-								</div>
+						{@render widen('clear_threshold')}
+						{#key formKey}
+							{#if cascadeOptions}
 								<QuizOptionsForm
 									bind:options={cascadeOptions}
 									idPrefix="cascade-"
 									questionCount={c.question_count}
 									maxQuizQuestions={maxQuiz}
-									editing="cascade"
-									showAlphabetical={c.quiz_type === 'anagram'}
+									onchange={saveCascadeOptions}
 								/>
-								<Button size="sm" onclick={saveCascadeOptions}>Save options for new levels</Button>
+								{@render widen('levels')}
+							{/if}
+						{/key}
+						<div class="space-y-3" role="group" aria-labelledby="settings-presets" data-presets>
+							{@render subHead('settings-presets', 'Presets', SECTION.presets)}
+							<div class="flex flex-wrap items-center justify-end gap-2 text-sm">
+								<label for="preset-apply" class="sr-only">Preset to apply</label>
+								<select id="preset-apply" class="max-w-full min-w-0 flex-1 rounded border bg-background px-2 py-1 sm:max-w-xs" bind:value={presetId}>
+									<option value="" disabled>Choose a preset</option>
+									{#each presets as o (o.id)}<option value={o.id}>{o.name}</option>{/each}
+								</select>
+								<Button size="sm" variant="outline" disabled={!presetId} onclick={applyPreset}>Apply preset</Button>
 							</div>
-						{/if}
+							{#if applied}<p class="text-right text-xs text-green-700 dark:text-green-500" role="status" data-applied>✓ {applied}</p>{/if}
+							<ScopeOffer id="preset" saved="Its settings saved for this cascade on this device" />
+							{@render widen('preset-rules')}
+							<div class="flex flex-wrap items-center justify-end gap-2 text-sm">
+								<label for="preset-name" class="sr-only">New preset’s name</label>
+								<input
+									id="preset-name"
+									class="max-w-full min-w-0 flex-1 rounded-md border bg-background px-2 py-1 sm:max-w-xs"
+									type="text"
+									maxlength="100"
+									placeholder="Preset name"
+									bind:value={presetName}
+									oninput={() => (presetError = null)}
+									onkeydown={(e) => e.key === 'Enter' && saveAsPreset()}
+								/>
+								<Button size="sm" variant="outline" disabled={!presetName.trim() || presetBusy} onclick={() => saveAsPreset()}>Save as preset</Button>
+							</div>
+							{#if presets.some((o) => !isDefaults(o))}
+								<ul class="space-y-1 text-sm" data-preset-list>
+									{#each presets.filter((o) => !isDefaults(o)) as o (o.id)}
+										<li class="flex flex-wrap items-center justify-end gap-2" data-preset={o.name}>
+											{#if renaming === o.id}
+												<label for="preset-rename" class="sr-only">New name for “{o.name}”</label>
+												<input
+													id="preset-rename"
+													class="max-w-full min-w-0 flex-1 rounded-md border bg-background px-2 py-1 sm:max-w-xs"
+													type="text"
+													maxlength="100"
+													bind:value={renameTo}
+													onkeydown={(e) => {
+														if (e.key === 'Enter') void renameThePreset(o);
+														if (e.key === 'Escape') {
+															e.stopPropagation();
+															renaming = null;
+														}
+													}}
+													{@attach (el: HTMLInputElement) => el.focus()}
+												/>
+												<Button size="sm" variant="outline" disabled={presetBusy} onclick={() => renameThePreset(o)}>Save name</Button>
+												<Button size="sm" variant="ghost" onclick={() => (renaming = null)}>Cancel</Button>
+											{:else}
+												<span class="min-w-0 flex-1 truncate">{o.name}</span>
+												<Button size="sm" variant="ghost" href={`/presets/${o.id}`} aria-label={`Edit “${o.name}”`}>Edit</Button>
+												<Button
+													size="sm"
+													variant="ghost"
+													disabled={presetBusy}
+													title="Save this cascade’s settings and rules into this preset"
+													aria-label={`Overwrite “${o.name}” with this cascade’s settings`}
+													onclick={() => saveAsPreset(o)}>Overwrite</Button
+												>
+												<Button
+													size="sm"
+													variant="ghost"
+													aria-label={`Rename “${o.name}”`}
+													onclick={() => {
+														renaming = o.id;
+														renameTo = o.name;
+														presetError = null;
+													}}>Rename</Button
+												>
+												<Button size="sm" variant="ghost" class="hover:text-destructive" aria-label={`Delete “${o.name}”`} onclick={() => removePreset(o)}>Delete</Button>
+											{/if}
+										</li>
+									{/each}
+								</ul>
+							{/if}
+							{#if presetError}<p class="text-right text-sm text-destructive" role="alert">{presetError}</p>{/if}
+							{#if presetSaved}<p class="text-right text-xs text-green-700 dark:text-green-500" role="status" data-preset-saved>✓ {presetSaved}</p>{/if}
+						</div>
 						{#if cascadeError}<p class="text-sm text-destructive" role="alert">{cascadeError}</p>{/if}
-						<div class="flex flex-wrap gap-2">
-							<Button
-								variant="outline"
-								disabled={atLimit}
-								title={atLimit ? 'Start over: at the cascade limit' : 'A new cascade of the same questions, from Level 1'}
-								onclick={startOver}>Start over</Button
-							>
+						<div class="flex flex-wrap gap-2 pt-2">
+							<!-- The title is on a wrapper: a disabled button takes no pointer events, so its own would never show. -->
+							<span class="inline-flex" title={atLimit ? 'Duplicate cascade: your storage is full' : 'A new cascade from the same filters and settings, at Level 1'}>
+								<Button variant="outline" disabled={atLimit} onclick={duplicate}>Duplicate cascade</Button>
+							</span>
 							<Button variant="outline" class="hover:text-destructive" onclick={moveToTrash}>Move to Trash</Button>
 						</div>
 					</section>
 				{/if}
-				<section class="space-y-4" aria-labelledby="prefs-every">
-					{@render scopeHead('prefs-every', 'Every cascade', 'Account · synced', SCOPE.every)}
-					<AccountPreferences {prefs} {maxQuiz} part="every" save={setPref} />
-					<p class="text-sm"><a class="underline" href="/account#controls">Controls</a> (keys, mouse and wheel) are edited on the Account page.</p>
-				</section>
-				<section class="space-y-4" aria-labelledby="prefs-defaults">
-					{@render scopeHead('prefs-defaults', 'Defaults for new cascades', 'Account · synced', SCOPE.defaults)}
-					<AccountPreferences {prefs} {maxQuiz} part="defaults" save={setPref} />
-				</section>
-				<section class="space-y-4" aria-labelledby="prefs-device">
-					{@render scopeHead('prefs-device', 'This device', 'Not synced', SCOPE.device)}
-					{#if v?.cascade}
-						<SettingRow label="Keep this cascade offline on this device" info={INFO.keep_offline} for="cascade-keep" {hint}>
-							<input id="cascade-keep" type="checkbox" checked={kept.byUser || kept.automatically} onchange={(e) => toggleKeep(e.currentTarget.checked)} />
-						</SettingRow>
-					{/if}
+				{#if v?.cascade}
+					{@const c = v.cascade}
+					<section class="space-y-4" aria-labelledby="settings-answers">
+						{@render scopeHead('settings-answers', 'Answers', SCOPE.answers)}
+						<AnswerSettings quizType={c.quiz_type} />
+					</section>
+				{/if}
+				<section class="space-y-4" aria-labelledby="settings-display">
+					{@render scopeHead('settings-display', 'Display', SCOPE.display)}
 					<DisplaySettings />
+				</section>
+				<section class="space-y-4" aria-labelledby="settings-controls">
+					{@render scopeHead('settings-controls', 'Controls', SECTION.controls)}
+					<ControlsEditor />
 				</section>
 			</div>
 		</div>
@@ -999,16 +1662,16 @@
 	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
 		<div class="max-w-sm space-y-4 rounded-lg bg-background p-6 text-center" role="dialog" aria-label="Cascade complete">
 			<h2 class="text-xl font-semibold">Cascade complete</h2>
-			<p>After {v.completion.levels} levels and {v.completion.attempts} {v.completion.attempts === 1 ? 'pass' : 'passes'}.</p>
+			<p>After {v.completion.levels} {v.completion.levels === 1 ? 'level' : 'levels'} and {v.completion.attempts} {v.completion.attempts === 1 ? 'pass' : 'passes'}.</p>
 			<div class="flex flex-col gap-2">
-				<Button onclick={keepStudying}>Keep studying</Button>
-				<Button variant="outline" onclick={startOver}>Start over</Button>
+				<Button onclick={startOver}>Start over</Button>
 				<Button variant="outline" onclick={moveToTrash}>Move to Trash</Button>
 			</div>
+			{#if cascadeError}<p class="text-sm text-destructive" role="alert">{cascadeError}</p>{/if}
 		</div>
 	</div>
 {/if}
 
 {#if starting}
-	<CreatingCascade title="Starting over" stage={starting.stage} progress={starting.progress} count={starting.count} />
+	<CreatingCascade title="Duplicating" stage={starting.stage} progress={starting.progress} count={starting.count} />
 {/if}

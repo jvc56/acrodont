@@ -11,13 +11,12 @@ import { openUserDb, type UserDb } from '$lib/local/db';
 import { initMeta } from '$lib/local/meta';
 import { applyLocally } from '$lib/local/apply';
 import * as view from '$lib/local/view';
-import { defaultPreferences } from '$lib/local/preferences';
-import type { PreferencesRow } from '$lib/local/rows';
 import { questionsHash } from '$lib/cascade/order';
 import { AHEAD, AHEAD_LOW, Player } from './controller';
-import { bind, inputOwns, actionFor, Debounce } from './bindings';
-import { DEFAULT_BINDINGS } from '$lib/local/preferences';
+import { bind, inputOwns, actionFor, Debounce, DEFAULT_BINDINGS, MAX_BINDINGS, normalizeBindings } from './bindings';
 import { finishBanner } from './banner';
+import { emptyTyped, isAnagramOf, submitTyped, typedGrade } from './typed';
+import { Distribution } from '$lib/tiles';
 
 const C = 'c1000000-0000-4000-8000-000000000000';
 const Q = 'a1000000-0000-4000-8000-000000000000';
@@ -25,13 +24,11 @@ const T0 = '2026-01-01T00:00:00.000Z';
 const WORDS = ['AB', 'BA'];
 
 let db: UserDb;
-let prefs: PreferencesRow;
 
 beforeEach(async () => {
 	globalThis.indexedDB = new IDBFactory();
 	db = await openUserDb('u');
 	await initMeta(db, 'u', 'u');
-	prefs = defaultPreferences();
 });
 
 async function cascade(
@@ -43,16 +40,22 @@ async function cascade(
 		dist?: boolean;
 		quiz_type?: 'anagram' | 'definition';
 		answer_mode?: 'flashcard' | 'typed';
+		reveal_correct?: boolean;
 	} = {}
 ) {
 	const idx = Array.from({ length: count }, (_, i) => i);
-	const opts = { segment_size: o.segment_size ?? 0, progression: 'ladder', require_alphabetical: false };
+	const opts = { segment_size: o.segment_size ?? 0, progression: 'ladder' };
 	await storeCreated(db, {
 		cascade: {
 			id: C, name: 'x', quiz_type: o.quiz_type ?? 'anagram', lexicon: 'EN', letter_distribution: 'english', clear_threshold: 80, ...opts,
 			options_changed_at: T0, options_seq: '1', options_device_id: 'd', question_count: count, depth: 1, peak_depth: 1,
 			attempts_since_completion: 0, created_at: T0, last_activity_at: T0, completed_at: null, trashed_at: null, updated_seq: '1',
-			answer_mode: o.answer_mode ?? 'flashcard'
+			// Changes for the cascade on all devices, made when it was.
+			settings: entries({
+				...(o.answer_mode ? { answer_mode: o.answer_mode } : {}),
+				...(o.reveal_correct === false ? { reveal_correct: false } : {}),
+				leave_value_decimals: 1
+			})
 		},
 		source_quiz: {
 			id: Q, cascade_id: C, level: 1, origin: 'source', origin_quiz_id: null, origin_attempt: null, origin_segment_end: null,
@@ -78,14 +81,19 @@ async function putDistribution() {
 	await db.put('distributions', { name: 'english', tiles });
 }
 
-/** The cascade made typed, as the player's settings would. */
-async function makeTyped() {
+/** Setting name to value as changes made at T0. */
+function entries(values: Record<string, unknown>) {
+	return Object.fromEntries(Object.entries(values).map(([k, value]) => [k, { value, at: T0 }]));
+}
+
+/** The cascade made typed, as the player's settings would, with any other answer settings. */
+async function makeTyped(more: Record<string, unknown> = {}) {
 	const c = (await db.get('cascades', C))!;
-	await db.put('cascades', { ...c, answer_mode: 'typed' });
+	await db.put('cascades', { ...c, settings: { ...c.settings, ...entries({ answer_mode: 'typed', ...more }) } });
 }
 
 function player() {
-	return new Player(db, C, { prefs: async () => prefs, ensure: async () => undefined, seed: () => '777' });
+	return new Player(db, C, { ensure: async () => undefined, seed: () => '777' });
 }
 
 const ops = async () => (await db.getAll('outbox')).map((e) => e.op.type);
@@ -94,7 +102,7 @@ describe('the player', () => {
 	it('Next shows the next card before its writes are saved, from the cards held in memory', async () => {
 		await cascade(5);
 		let saved = 0;
-		const p = new Player(db, C, { prefs: async () => prefs, ensure: async () => undefined, seed: () => '777', afterWrite: () => saved++ });
+		const p = new Player(db, C, { ensure: async () => undefined, seed: () => '777', afterWrite: () => saved++ });
 		await p.load();
 		await new Promise((r) => setTimeout(r, 50)); // the background cache fill
 		let savedWhenShown = -1;
@@ -125,31 +133,38 @@ describe('the player', () => {
 		expect([p.v.card!.pos, p.v.card!.revealed, p.v.card!.saved]).toEqual([0, true, 'correct']);
 	});
 
-	it('a reveal marks the card correct, or missed when the preference says so; Toggle flips either', async () => {
-		await cascade(5);
-		const p = new Player(db, C, { prefs: async () => ({ ...prefs, reveal_correct: false }), ensure: async () => undefined, seed: () => '777' });
+	it('a reveal marks the card correct, or missed when the cascade’s setting says so; Toggle flips either', async () => {
+		await cascade(5, { reveal_correct: false });
+		const p = player();
 		await p.load();
 		await p.showNext();
 		expect([p.v.card!.revealed, p.v.card!.grade]).toEqual([true, 'missed']);
 		await p.toggle();
 		expect(p.v.card!.grade).toBe('correct');
+		await cascade(5);
 		const q = player();
 		await q.load();
 		await q.showNext();
 		expect(q.v.card!.grade).toBe('correct');
+		// Toggle before the reveal marks it missed whatever the setting says.
+		await cascade(5, { reveal_correct: false });
+		const r = player();
+		await r.load();
+		await r.toggle();
+		expect([r.v.card!.revealed, r.v.card!.grade]).toEqual([true, 'missed']);
 	});
 
 	it('Show and Toggle act at once during a slow reload, which keeps them; Next waits for it', async () => {
 		await cascade(5);
 		let hold: Promise<void> | null = null;
-		const p = new Player(db, C, {
-			prefs: async () => {
-				await hold;
-				return prefs;
-			},
-			ensure: async () => undefined,
-			seed: () => '777'
-		});
+		const p = player();
+		// The reload's reads wait on `hold`.
+		const inner = p as unknown as { loadNow: (keep: boolean) => Promise<void> };
+		const loadNow = inner.loadNow.bind(p);
+		inner.loadNow = async (keep) => {
+			await hold;
+			return loadNow(keep);
+		};
 		await p.load();
 		let release!: () => void;
 		hold = new Promise((r) => (release = r));
@@ -201,7 +216,6 @@ describe('the player', () => {
 		const asked: number[][] = [];
 		const fetched: number[] = [];
 		const p = new Player(db, C, {
-			prefs: async () => prefs,
 			ensure: async () => undefined,
 			seed: () => '777',
 			fetchCard: async (_c, idx, ahead) => {
@@ -271,16 +285,54 @@ describe('the player', () => {
 		expect(p.v.card!.revealed).toBe(false);
 	});
 
-	it('Toggle before the reveal does nothing; Previous shows the earlier card with its saved grade and discards the unsaved reveal', async () => {
+	it('a page left and come back to shows its card as it was, revealed and toggled; never another card', async () => {
+		await cascade(3);
+		const p = player();
+		await p.load();
+		await p.showNext();
+		await p.toggle();
+		// What the page keeps while it is left: plain data, as a snapshot stores it.
+		const kept = JSON.parse(JSON.stringify(p.resumeState()));
+		// The page comes back: a new player, given what was kept before it has a card.
+		const q = player();
+		q.resume(kept);
+		await q.load();
+		expect([q.v.card!.pos, q.v.card!.revealed, q.v.card!.grade]).toEqual([0, true, 'missed']);
+		// Nothing was saved for it: Show / Next saves it as shown.
+		expect(await ops()).toEqual([]);
+		await q.showNext();
+		expect(await ops()).toEqual(['grade', 'move_cursor']);
+		// Kept for a card that is not the one shown: the card is left as it is.
+		const r = player();
+		r.resume({ ...kept, pos: 0 });
+		await r.load();
+		expect([r.v.card!.pos, r.v.card!.revealed]).toEqual([1, false]);
+	});
+
+	it('a typed card come back to has the words found so far, still being typed', async () => {
+		await cascade(3);
+		await makeTyped();
+		const t = player();
+		await t.load();
+		expect((await t.enter('ab'))!.kind).toBe('found');
+		const typed = JSON.parse(JSON.stringify(t.resumeState()));
+		const u = player();
+		u.resume(typed);
+		await u.load();
+		expect([u.v.card!.revealed, u.v.card!.typed!.found]).toEqual([false, ['AB']]);
+	});
+
+	it('Toggle before the reveal shows the answer marked missed; Previous shows the earlier card with its saved grade and discards the unsaved reveal', async () => {
 		await cascade(3);
 		const p = player();
 		await p.load();
 		await p.toggle();
-		expect([p.v.card!.revealed, p.v.card!.toggled]).toEqual([false, false]);
-		await p.showNext();
+		expect([p.v.card!.revealed, p.v.card!.grade]).toEqual([true, 'missed']);
+		expect(await ops()).toEqual([]);
+		// A second Toggle flips it as on any shown answer.
+		await p.toggle();
 		expect(p.v.card!.grade).toBe('correct');
 		await p.toggle();
-		expect(p.v.card!.grade).toBe('missed');
 		await p.showNext();
 		await p.showNext(); // reveal card 2
 		await p.previous();
@@ -301,8 +353,32 @@ describe('the player', () => {
 		await p.toggle();
 		await p.showNext();
 		expect((await ops()).at(-1)).toBe('finish');
-		expect(p.v.banner).toBe('Level 1: 50%. Reshuffled, and its 1 missed questions are now Level 2.');
+		expect(p.v.banner).toBe('Level 1: 50%. Reshuffled, and its 1 missed question is now Level 2.');
 		expect(p.v.quiz!.level).toBe(2);
+	});
+
+	it('presses queued behind the finish that completes the cascade do not act on the new pass', async () => {
+		await cascade(2);
+		const p = player();
+		await p.load();
+		await p.showNext();
+		await p.showNext();
+		await p.showNext();
+		// The last card's Next, and a Space rhythm kept up while its finish is written: none awaited.
+		const all = [p.showNext(), p.showNext(), p.showNext(), p.toggle(), p.previous(), p.showNext()];
+		await Promise.all(all);
+		expect(p.v.completion).toEqual({ levels: 1, attempts: 1 });
+		expect((await ops()).at(-1)).toBe('finish');
+		expect([p.v.card!.pos, p.v.card!.revealed]).toEqual([0, false]);
+		const q = (await db.get('overlay_quizzes', p.v.quiz!.id))!;
+		expect([q.cursor, q.correct_count, q.missed_count]).toEqual([0, 0, 0]);
+		// The screen is still up: a press made now does nothing either.
+		await p.showNext();
+		expect(p.v.card!.revealed).toBe(false);
+		// Start over closes it, and the new pass is studied.
+		p.dismissCompletion();
+		await p.showNext();
+		expect(p.v.card!.revealed).toBe(true);
 	});
 
 	it('a segmented attempt played as the player emits it: runs, drills and the finish, with no rejection', async () => {
@@ -310,8 +386,16 @@ describe('the player', () => {
 		const p = player();
 		await p.load();
 		const banners: string[] = [];
+		// The status bar's rows, as each card is first shown: the level the Level row is on, then the Segment row.
+		const bars: string[] = [];
+		const bar = () => {
+			const b = p.v.bar!;
+			const s = b.segment!;
+			return `L${b.level.level}${b.played ? '' : ' (waiting)'} · segment ${s.segment}/${s.total} pass ${s.pass} · ${s.position}/${s.length} · ${s.correct}✓ ${s.missed}✗`;
+		};
 		for (let step = 0; step < 60 && p.v.status === 'ready'; step++) {
 			const q = p.v.quiz!;
+			if (p.v.bar?.segment) bars.push(bar());
 			await p.showNext();
 			// Miss the first card of each Level 1 run.
 			if (q.level === 1 && p.v.card!.pos % 5 === 0) await p.toggle();
@@ -320,9 +404,24 @@ describe('the player', () => {
 			if (p.v.banner?.startsWith('Level 1:')) break;
 		}
 		expect(banners).toEqual([
-			'Run 1 of 2 done, 1 missed. Down to Level 2 to drill them.',
-			'Level 2 done. Back to Level 1, run 2 of 2.',
+			'Segment 1 of 2 done, 1 missed. Now drilling them.',
+			'Drill done. Back to Level 1, segment 2 of 2.',
 			'Level 1: 80%. Reshuffled, and its 2 missed questions are now Level 2.'
+		]);
+		// The Segment row counts within the segment; the drill of its one miss is the segment's
+		// second pass, with the Level row still on Level 1, which waits at the next segment.
+		expect(bars).toEqual([
+			'L1 · segment 1/2 pass 1 · 1/5 · 0✓ 0✗',
+			'L1 · segment 1/2 pass 1 · 2/5 · 0✓ 1✗',
+			'L1 · segment 1/2 pass 1 · 3/5 · 1✓ 1✗',
+			'L1 · segment 1/2 pass 1 · 4/5 · 2✓ 1✗',
+			'L1 · segment 1/2 pass 1 · 5/5 · 3✓ 1✗',
+			'L1 (waiting) · segment 1/2 pass 2 · 1/1 · 0✓ 0✗',
+			'L1 · segment 2/2 pass 1 · 1/5 · 0✓ 0✗',
+			'L1 · segment 2/2 pass 1 · 2/5 · 0✓ 1✗',
+			'L1 · segment 2/2 pass 1 · 3/5 · 1✓ 1✗',
+			'L1 · segment 2/2 pass 1 · 4/5 · 2✓ 1✗',
+			'L1 · segment 2/2 pass 1 · 5/5 · 3✓ 1✗'
 		]);
 	});
 
@@ -345,7 +444,7 @@ describe('the player', () => {
 			}
 		}
 		expect(await ops()).not.toContain('finish');
-		expect(p.v.message).toMatch(/^Some questions in this run still need a connection \(1\)\.$/);
+		expect(p.v.message).toMatch(/^Some questions in this segment still need a connection \(1\)\.$/);
 	});
 
 	it('a typed card whose answer is gone falls back to flashcard mode: Correct to start, Toggle decides, with the reveal saying so', async () => {
@@ -362,21 +461,59 @@ describe('the player', () => {
 		expect((await db.getAll('outbox'))[0].op.grade).toBe('missed');
 	});
 
-	it('typed mode: found, already entered, one word at a time, wrong; all found waits for Enter', async () => {
+	it('typed mode: found, already entered, not an anagram; all found waits for Enter', async () => {
 		await cascade(2);
 		await makeTyped();
 		const p = player();
 		await p.load();
 		expect((await p.enter('ab'))!.kind).toBe('found');
 		expect((await p.enter('AB'))!.kind).toBe('already');
-		expect((await p.enter('ABAB'))!.kind).toBe('one_word');
-		expect((await p.enter('AA'))!.kind).toBe('wrong');
+		// Not the question's tiles: rejected, with a note, and no effect on the grade.
+		expect((await p.enter('ABAB'))!.kind).toBe('not_anagram');
+		expect(p.v.card!.note).toBe('Not an anagram of the question');
+		expect((await p.enter('AA'))!.kind).toBe('not_anagram');
+		expect((await p.enter('XY'))!.kind).toBe('not_anagram');
+		expect((await p.enter('A1'))!.kind).toBe('not_anagram');
 		expect((await p.enter('BA'))!.kind).toBe('found');
 		// Every answer found, but the card waits: the user may have more to try.
 		expect(p.v.card!.revealed).toBe(false);
-		expect((await p.enter('XY'))!.kind).toBe('wrong');
 		expect((await p.enter(''))!.kind).toBe('empty');
-		expect([p.v.card!.revealed, p.v.card!.grade]).toEqual([true, 'missed']);
+		expect([p.v.card!.revealed, p.v.card!.grade]).toEqual([true, 'correct']);
+	});
+
+	it('typed mode: Toggle before the reveal gives the card up as missed, even with every answer found', async () => {
+		await cascade(2);
+		await makeTyped();
+		const p = player();
+		await p.load();
+		await p.enter('AB');
+		await p.enter('BA');
+		await p.toggle();
+		expect([p.v.card!.revealed, p.v.card!.grade, p.v.card!.typed!.found]).toEqual([true, 'missed', ['AB', 'BA']]);
+		await p.showNext();
+		expect((await db.getAll('outbox'))[0].op.grade).toBe('missed');
+	});
+
+	it('typed entries: only an anagram of the question can be wrong', () => {
+		const tiles = [{ letter: '?', blank_letter: '?', count: 2, value: 0, is_vowel: false }];
+		for (const L of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') tiles.push({ letter: L, blank_letter: L.toLowerCase(), count: 2, value: 1, is_vowel: 'AEIOU'.includes(L) });
+		const dist = new Distribution('english', tiles);
+		const abc = dist.parseMagpie('ABC', true);
+		const submit = (text: string, question = abc, answers = ['CAB']) => submitTyped(emptyTyped(), text, answers, question, dist, false);
+		// ABC: AB and ABD are not anagrams, so they are rejected; BCA is one, and not a word, so it is wrong.
+		expect(submit('AB').result.kind).toBe('not_anagram');
+		expect(submit('ABD').result.kind).toBe('not_anagram');
+		expect(submit('ABCC').result.kind).toBe('not_anagram');
+		expect(submit('AB').state.wrong).toEqual([]);
+		const bca = submit('bca');
+		expect(bca.result.kind).toBe('wrong');
+		expect(typedGrade(bca.state, ['CAB'])).toBe('missed');
+		expect(submit('CAB').result.kind).toBe('found');
+		// A blank stands for any one tile: AB? takes ABD, and not AXY.
+		const blank = dist.parseMagpie('AB?', true);
+		expect(isAnagramOf(dist.parseTyped('DAB', false), blank)).toBe(true);
+		expect(isAnagramOf(dist.parseTyped('AXY', false), blank)).toBe(false);
+		expect(submit('BAD', blank, ['ABS']).result.kind).toBe('wrong');
 	});
 
 	it('typed mode, every answer found and nothing wrong: Enter on an empty input reveals it correct', async () => {
@@ -391,25 +528,40 @@ describe('the player', () => {
 		expect([p.v.card!.revealed, p.v.card!.grade]).toEqual([true, 'correct']);
 	});
 
-	it("the cascade's own answer mode decides, never the account default", async () => {
+	it("the cascade's own answer mode decides", async () => {
 		await cascade(2, { answer_mode: 'typed' });
 		const p = player();
 		await p.load();
-		// The account default is flashcard; the cascade says typed.
 		expect(p.v.card!.typed).not.toBeNull();
 		await cascade(2, { answer_mode: 'flashcard' });
-		prefs = { ...prefs, anagram_answer_mode: 'typed' };
 		const q = player();
 		await q.load();
 		expect(q.v.card!.typed).toBeNull();
 	});
 
-	it('set_cascade_options carries the answer mode, and nothing but flashcard or typed', async () => {
+	it('set_cascade_settings carries the answer mode for the cascade on all devices, and nothing but flashcard or typed', async () => {
 		await cascade(2);
-		await applyLocally(db, { type: 'set_cascade_options', cascade_id: C, answer_mode: 'typed' });
-		const read = async () => (await view.cascade(db.transaction(view.VIEW_STORES) as never, C))!.answer_mode;
-		expect(await read()).toBe('typed');
-		await expect(applyLocally(db, { type: 'set_cascade_options', cascade_id: C, answer_mode: 'spoken' as never })).rejects.toThrow();
+		const at = new Date('2026-11-17T10:00:00.000Z');
+		await applyLocally(db, { type: 'set_cascade_settings', cascade_id: C, settings: { answer_mode: 'typed' } }, () => at);
+		const read = async () => (await view.cascade(db.transaction(view.VIEW_STORES) as never, C))!.settings;
+		expect(await read()).toEqual({ ...entries({ leave_value_decimals: 1 }), answer_mode: { value: 'typed', at: at.toISOString() } });
+		const p = player();
+		await p.load();
+		expect(p.v.card!.typed).not.toBeNull();
+		await expect(applyLocally(db, { type: 'set_cascade_settings', cascade_id: C, settings: { answer_mode: 'spoken' } })).rejects.toThrow();
+		// Null is the default, flashcard, a change like any other.
+		const later = new Date('2026-11-17T11:00:00.000Z');
+		await applyLocally(db, { type: 'set_cascade_settings', cascade_id: C, settings: { answer_mode: null } }, () => later);
+		expect((await read()).answer_mode).toEqual({ value: null, at: later.toISOString() });
+	});
+
+	it('the answer mode the page resolves for this device decides over the cascade\'s own', async () => {
+		await cascade(2, { answer_mode: 'typed' });
+		const p = new Player(db, C, { ensure: async () => undefined, seed: () => '777', answer: () => ({ answer_mode: 'flashcard', reveal_correct: false, require_alphabetical: false }) });
+		await p.load();
+		expect(p.v.card!.typed).toBeNull();
+		await p.showNext();
+		expect([p.v.card!.revealed, p.v.card!.grade]).toEqual([true, 'missed']);
 	});
 
 	it('typed mode is for anagram quizzes only', async () => {
@@ -423,9 +575,7 @@ describe('the player', () => {
 
 	it('typed mode with alphabetical order: an entry that skips an earlier answer misses the card at once', async () => {
 		await cascade(2);
-		const q = (await db.get('quizzes', Q))!;
-		await db.put('quizzes', { ...q, require_alphabetical: true });
-		await makeTyped();
+		await makeTyped({ require_alphabetical: true });
 		const p = player();
 		await p.load();
 		// BA skips AB: out of order, and the card is missed there and then.
@@ -435,9 +585,7 @@ describe('the player', () => {
 
 	it('typed mode with alphabetical order: answers in order are found', async () => {
 		await cascade(2);
-		const q = (await db.get('quizzes', Q))!;
-		await db.put('quizzes', { ...q, require_alphabetical: true });
-		await makeTyped();
+		await makeTyped({ require_alphabetical: true });
 		const p = player();
 		await p.load();
 		expect((await p.enter('AB'))!.kind).toBe('found');
@@ -461,7 +609,6 @@ describe('the player', () => {
 		await makeTyped();
 		let fetched = 0;
 		const p = new Player(db, C, {
-			prefs: async () => prefs,
 			ensure: async () => undefined,
 			seed: () => '777',
 			fetchDistribution: async () => {
@@ -510,6 +657,32 @@ describe('the player', () => {
 		expect(await ops()).toEqual(['grade', 'move_cursor']);
 		expect(p.v.card!.pos).toBe(1);
 	});
+
+	it('a finish the device has no room for is made by Try again once space is freed', async () => {
+		await cascade(1);
+		// The device fills after the last card's grade is saved: only the finish fails.
+		let full = false;
+		const p = new Player(db, C, { ensure: async () => undefined, seed: () => '777', afterWrite: () => (full = true) });
+		await p.load();
+		const real = db.transaction.bind(db);
+		(db as unknown as { transaction: typeof real }).transaction = ((...a: Parameters<typeof real>) => {
+			if (full && a[1] === 'readwrite') throw new DOMException('full', 'QuotaExceededError');
+			return real(...a);
+		}) as typeof real;
+		await p.showNext();
+		await p.showNext();
+		expect(p.v.storage).toBe(true);
+		expect(await ops()).toEqual(['grade']);
+		// Still full: Try again leaves the player asking.
+		await p.retryStorage();
+		expect(p.v.storage).toBe(true);
+		expect(await ops()).toEqual(['grade']);
+		(db as unknown as { transaction: typeof real }).transaction = real;
+		await p.retryStorage();
+		expect(p.v.storage).toBe(false);
+		expect(await ops()).toEqual(['grade', 'finish']);
+		expect(p.v.banner).not.toBeNull();
+	});
 });
 
 describe('controls', () => {
@@ -538,6 +711,32 @@ describe('controls', () => {
 		expect(moved.bindings.filter((b) => b.code === 'KeyX').map((b) => b.action)).toEqual(['previous']);
 		const esc = bind(DEFAULT_BINDINGS, 'previous', { ...x, code: 'Escape' });
 		expect(esc.refused).toBe(true);
+		// A device holds MAX_BINDINGS at most: shared, the list must fit the 16 KB an account's shared settings may take.
+		let many = DEFAULT_BINDINGS;
+		for (let i = 0; many.length < MAX_BINDINGS; i++) many = bind(many, 'show_next', { ...x, code: `F${i}`, alt: true }).bindings;
+		expect(many).toHaveLength(MAX_BINDINGS);
+		expect(JSON.stringify(many).length).toBeLessThan(16_000);
+		expect(bind(many, 'show_next', { ...x, code: 'KeyZ' }).refused).toBe(true);
+		// Moving a stroke it already holds adds nothing, so it still may.
+		expect(bind(many, 'previous', x).refused).toBe(false);
+		expect(normalizeBindings([...many, { action: 'previous', kind: 'key', code: 'KeyZ' }])).toHaveLength(MAX_BINDINGS);
+	});
+
+	it('a list saved before Search existed keeps its bindings and gains Q and Alt+Q, or what of them is free', () => {
+		const q = { kind: 'key', code: 'KeyQ', ctrl: false, shift: false, alt: false, meta: false } as const;
+		const old = DEFAULT_BINDINGS.filter((b) => b.action !== 'search').map((b) => (b.code === 'KeyJ' ? { ...b, code: 'KeyK' } : b));
+		const merged = normalizeBindings(old);
+		expect(merged.slice(0, old.length)).toEqual(old);
+		expect(merged.filter((b) => b.action === 'search')).toEqual([
+			{ action: 'search', ...q },
+			{ action: 'search', ...q, alt: true }
+		]);
+		// Q already the user's for Previous: Search gets Alt+Q alone.
+		const qTaken = normalizeBindings([...old, { action: 'previous', ...q }]);
+		expect(actionFor(qTaken, q)).toBe('previous');
+		expect(qTaken.filter((b) => b.action === 'search')).toEqual([{ action: 'search', ...q, alt: true }]);
+		// Both taken: nothing is free, so the list is the defaults, as an unreadable one is.
+		expect(normalizeBindings([...old, { action: 'previous', ...q }, { action: 'previous', ...q, alt: true }])).toEqual(DEFAULT_BINDINGS);
 	});
 
 	it('the same action twice within the repeat guard counts once', () => {
@@ -571,6 +770,15 @@ describe('banners', () => {
 		expect(finishBanner({ ...base, correct: 100, misses: 0, outcome: 'cleared' })).toBe('Level 2 cleared with 100%. Back to Level 1.');
 		expect(finishBanner({ ...base, level: 1, correct: 100, misses: 0, outcome: 'completed', completion: { levels: 4, attempts: 9 } })).toBe(
 			'Level 1: 100%. Cascade complete after 4 levels and 9 passes.'
+		);
+		// One of anything is singular.
+		expect(finishBanner({ ...base, level: 1, correct: 5, count: 5, misses: 0, outcome: 'completed', completion: { levels: 1, attempts: 1 } })).toBe(
+			'Level 1: 100%. Cascade complete after 1 level and 1 pass.'
+		);
+		expect(finishBanner({ ...base, correct: 99, misses: 1, outcome: 'cleared' })).toBe('Level 2 cleared with 99%. Its 1 missed question is now Level 2.');
+		expect(finishBanner({ ...base, correct: 50, misses: 1, outcome: 'replaced' })).toBe('Level 2: 50%. Replaced with its 1 missed question.');
+		expect(finishBanner({ ...base, correct: 50, misses: 1, outcome: 'descended' })).toBe(
+			'Level 2: 50%, and 80% is needed to clear. Level 2 is reshuffled and waiting. Down to Level 3 with 1 missed question.'
 		);
 	});
 });

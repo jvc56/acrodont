@@ -52,7 +52,7 @@ async fn try_condition(app: &TestApp, spec: Uuid, pos: i16, ctype: &str, negated
     sqlx::query(sqlx::AssertSqlSafe(sql)).execute(app.db()).await.is_ok()
 }
 
-/// Every one of the 23 condition types round-trips through `search_conditions`
+/// Every one of the 24 condition types round-trips through `search_conditions`
 /// and back, and a nested AND / OR tree round-trips unchanged with its spec's
 /// `quiz_type`.
 #[sqlx::test]
@@ -61,11 +61,11 @@ async fn every_condition_type_and_a_nested_tree_round_trip(pool: sqlx::PgPool) {
     app.seed_fixture_catalog("root").await;
     let owner = user(&app).await;
     let conds = contract_conditions();
-    assert_eq!(conds.len(), 23);
+    assert_eq!(conds.len(), 24);
     let tree = json!({ "op": "and", "children": [
         conds[0], conds[1],
         { "op": "or", "children": [ conds[2], conds[3], { "op": "and", "children": conds[4..12].to_vec() } ] },
-        { "op": "and", "children": conds[12..23].to_vec() } ] });
+        { "op": "and", "children": conds[12..24].to_vec() } ] });
     for (kind, quiz_type) in [(SpecKind::Cascade, QuizType::Anagram), (SpecKind::SavedSearch, QuizType::LeaveValue)] {
         let parsed = parse_tree(&tree).unwrap();
         let mut conn = app.db().acquire().await.unwrap();
@@ -109,7 +109,7 @@ async fn the_check_refuses_missing_extra_and_not(pool: sqlx::PgPool) {
         ("subanagram_match", vec![text]),
         ("length", range.to_vec()),
         ("in_lexicon", vec![text]),
-        ("in_word_list", vec![]),
+        ("in_word_list", vec![("entries", "E'QI\\n'")]),
         ("num_vowels", range.to_vec()),
         ("includes_letters", vec![text]),
         ("probability_order", order.to_vec()),
@@ -126,11 +126,13 @@ async fn the_check_refuses_missing_extra_and_not(pool: sqlx::PgPool) {
         ("num_anagrams", range.to_vec()),
         ("front_inner_hook", vec![]),
         ("back_inner_hook", vec![]),
+        ("root_word", vec![]),
         ("leave_value", vec![("min_leave_value", "1.5")]),
     ];
     let negatable = [
         "anagram_match", "pattern_match", "subanagram_match", "in_lexicon", "in_word_list", "includes_letters",
         "takes_prefix", "takes_suffix", "part_of_speech", "definition", "front_inner_hook", "back_inner_hook",
+        "root_word",
     ];
     let mut pos = 0i16;
     for (t, cols) in &cases {
@@ -222,8 +224,9 @@ async fn minimal_cascade(app: &TestApp, owner: Uuid, lexicon: i16, leave_set: Op
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO cascades (id, user_id, name, quiz_type, lexicon_id, leave_set_id, spec_id, clear_threshold,
-                               options_changed_at, options_seq, options_device_id, question_count, depth, updated_seq)
-         VALUES ($1, $2, 'c', $3::quiz_type, $4, $5, $6, 80, now(), 1, gen_random_uuid(), 10, 1, 1)",
+                               options_changed_at, options_seq, options_device_id, question_count, depth, updated_seq,
+                               storage_bytes, question_keys)
+         VALUES ($1, $2, 'c ' || gen_random_uuid(), $3::quiz_type, $4, $5, $6, 80, now(), 1, gen_random_uuid(), 10, 1, 1, 0, '')",
     )
     .bind(id)
     .bind(owner)
@@ -238,11 +241,10 @@ async fn minimal_cascade(app: &TestApp, owner: Uuid, lexicon: i16, leave_set: Op
 
 async fn quiz(app: &TestApp, owner: Uuid, cascade: Uuid, level: i32, origin: &str, status: &str) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO quizzes (id, cascade_id, user_id, level, origin, status, cleared_at, options_changed_at,
-                              options_seq, options_device_id, shuffle_seed, questions_hash, question_count,
-                              created_seq, updated_seq)
+        "INSERT INTO quizzes (id, cascade_id, user_id, level, origin, status, cleared_at, shuffle_seed, questions_hash,
+                              question_count, created_seq, updated_seq)
          VALUES (gen_random_uuid(), $1, $2, $3, $4::quiz_origin, $5::quiz_status,
-                 CASE WHEN $5 = 'cleared' THEN now() END, now(), 1, gen_random_uuid(), 1, 1, 10, 1, 1)",
+                 CASE WHEN $5 = 'cleared' THEN now() END, 1, 1, 10, 1, 1)",
     )
     .bind(cascade)
     .bind(owner)

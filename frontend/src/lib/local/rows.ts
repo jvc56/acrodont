@@ -15,12 +15,21 @@ export interface CascadeRow {
 	quiz_type: QuizType;
 	lexicon: string;
 	letter_distribution: string;
+	/** The lexicon's definitions revision (1 until an admin replaces them); answers held from an older one are fetched again. */
+	definitions_revision?: number;
+	/** A Leave Value cascade's: its leave values' revision, likewise. */
+	leave_values_revision?: number | null;
 	clear_threshold: number;
 	segment_size: number;
 	progression: Progression;
-	require_alphabetical: boolean;
-	/** Flashcard or typed, the cascade's own (an Anagram cascade's; inert in the others). */
-	answer_mode: AnswerMode;
+	/**
+	 * The changes made for this cascade on all devices (PLAN.md § Settings →
+	 * Where a setting applies): setting name to `{ value, at }`, a null value
+	 * meaning the default. Its preset's values at creation are among them.
+	 */
+	settings: Record<string, unknown>;
+	/** What the cascade holds on the server, in bytes, as the server last counted it (PLAN.md § Storage limit). */
+	storage_bytes: number;
 	options_changed_at: string;
 	options_seq: number;
 	options_device_id: string;
@@ -38,6 +47,16 @@ export interface CascadeRow {
 	deleted?: boolean;
 }
 
+/**
+ * The rules every new cascade starts with (PLAN.md § Settings): its clear
+ * threshold and its quiz options, which every level reads. It has no settings of its own.
+ */
+export const CASCADE_SETTING_DEFAULTS = {
+	clear_threshold: 90,
+	segment_size: 0,
+	progression: 'ladder'
+} as const satisfies Partial<CascadeRow>;
+
 export interface QuizRow {
 	id: string;
 	cascade_id: string;
@@ -48,12 +67,6 @@ export interface QuizRow {
 	origin_segment_end: number | null;
 	status: QuizStatus;
 	segment_chain: boolean;
-	segment_size: number;
-	progression: Progression;
-	require_alphabetical: boolean;
-	options_changed_at: string;
-	options_seq: number;
-	options_device_id: string;
 	attempt: number;
 	shuffle_seed: string;
 	questions_hash: string;
@@ -116,6 +129,8 @@ export interface WordHooks {
 	back_hooks: string;
 	front_inner: boolean;
 	back_inner: boolean;
+	/** The word's rank by probability among the lexicon's words of its length; absent on cards saved before the server sent it. */
+	probability_order?: number;
 }
 
 export interface CardRow {
@@ -128,39 +143,11 @@ export interface CardRow {
 	inner?: boolean;
 	/** A Definition card's word, with its hooks, shown above the definition. */
 	word?: WordHooks;
-}
-
-export interface Binding {
-	action: 'show_next' | 'toggle_grade' | 'previous';
-	kind: 'key' | 'mouse_button' | 'wheel';
-	code: string;
-	ctrl: boolean;
-	shift: boolean;
-	alt: boolean;
-	meta: boolean;
+	/** The cascade's `definitions_revision` when this card was fetched; absent on cards stored before it was kept, which are revision 1's. */
+	rev?: number;
 }
 
 export type AnswerMode = 'flashcard' | 'typed';
-
-export interface PreferencesRow {
-	default_clear_threshold: number;
-	leave_value_decimals: number;
-	anagram_show_definitions: boolean;
-	anagram_show_hooks: boolean;
-	/** The answer mode new Anagram cascades start with; each cascade keeps its own. */
-	anagram_answer_mode: AnswerMode;
-	default_segment_size: number;
-	default_progression: Progression;
-	default_require_alphabetical: boolean;
-	/** Whether showing an answer marks it correct (else missed) until toggled; absent from rows pulled before it existed. */
-	reveal_correct?: boolean;
-	changed_at: string;
-	changed_by_device_id: string | null;
-	bindings_changed_at: string;
-	bindings_device_id: string | null;
-	updated_seq: number;
-	bindings: Binding[];
-}
 
 export interface DistributionRow {
 	name: string;
@@ -170,7 +157,7 @@ export interface DistributionRow {
 /** An outbox entry: the operation as sent, and what the device needs to find it. */
 export interface OutboxEntry {
 	device_seq: number;
-	/** The cascade it touches; absent for preferences and bindings. */
+	/** The cascade it touches. */
 	cascade_id?: string;
 	/** Set on a `move_cursor` only, so a newer one finds the pending one. */
 	cursor_quiz?: string;
@@ -206,13 +193,18 @@ const num = (v: unknown) => (typeof v === 'string' ? Number(v) : (v as number));
 
 /** A pulled cascade row, stamped with the response's sequence. */
 export function cascadeFromWire(w: Wire, seq: number): CascadeRow {
-	return { ...(w as unknown as CascadeRow), options_seq: num(w.options_seq), updated_seq: num(w.updated_seq), seq };
+	return {
+		...(w as unknown as CascadeRow),
+		options_seq: num(w.options_seq),
+		updated_seq: num(w.updated_seq),
+		storage_bytes: num(w.storage_bytes ?? 0),
+		seq
+	};
 }
 
 export function quizFromWire(w: Wire, seq: number): QuizRow {
 	return {
 		...(w as unknown as QuizRow),
-		options_seq: num(w.options_seq),
 		created_seq: num(w.created_seq),
 		updated_seq: num(w.updated_seq),
 		seq
@@ -221,19 +213,6 @@ export function quizFromWire(w: Wire, seq: number): QuizRow {
 
 export function attemptFromWire(w: Wire, cascadeId: string, seq: number): AttemptRow {
 	return { ...(w as unknown as AttemptRow), cascade_id: cascadeId, updated_seq: num(w.updated_seq), seq };
-}
-
-export function preferencesFromWire(w: Wire): PreferencesRow {
-	const bindings = ((w.bindings as Wire[]) ?? []).map((b) => ({
-		action: b.action,
-		kind: b.kind,
-		code: b.code,
-		ctrl: b.ctrl,
-		shift: b.shift,
-		alt: b.alt,
-		meta: b.meta
-	})) as Binding[];
-	return { ...(w as unknown as PreferencesRow), updated_seq: num(w.updated_seq), bindings };
 }
 
 /** Operations that create, reset or restore a quiz: never on the rebase's fast path. */

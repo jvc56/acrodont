@@ -1,5 +1,6 @@
-//! `POST /api/cascades`, `POST /api/cascades/:id/start-over` and
-//! `GET /api/cascades/:id/cards` (PLAN.md § API → Cascades and sync).
+//! `POST /api/cascades`, `POST /api/cascades/:id/duplicate`,
+//! `POST /api/cascades/:id/name` and `GET /api/cascades/:id/cards`
+//! (PLAN.md § API → Cascades and sync).
 
 use std::collections::HashMap;
 
@@ -13,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::order::{questions_hash, shuffle, to_i64};
+use super::order::{questions_hash, to_i64};
 use super::rows::{self, Progression};
 use crate::app::AppState;
 use crate::auth::{CurrentUser, Session};
@@ -23,7 +24,7 @@ use crate::extract::ApiJson;
 use crate::search::routes::{path_errors, prepare, run, Prepared};
 use crate::search::store::{copy_spec, insert_spec, load_spec, SpecKind};
 use crate::search::wire::{tree_to_json, PathError, QuizType};
-use crate::sync::prefs::AnswerMode;
+use crate::storage;
 
 pub const MAX_CARDS_PER_PAGE: i64 = 10_000;
 pub const MAX_KEYS_PER_PAGE: i64 = 100_000;
@@ -36,7 +37,8 @@ pub const MAX_FUTURE: Duration = Duration::minutes(5);
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/cascades", post(create))
-        .route("/api/cascades/{id}/start-over", post(start_over))
+        .route("/api/cascades/{id}/duplicate", post(duplicate))
+        .route("/api/cascades/{id}/name", post(rename))
         .route("/api/cascades/{id}/cards", get(cards))
 }
 
@@ -58,18 +60,32 @@ pub struct CreateBody {
     clear_threshold: i64,
     segment_size: i64,
     progression: Progression,
-    require_alphabetical: bool,
-    answer_mode: AnswerMode,
+    /// Optional: the new cascade's starting settings, name -> value (its
+    /// preset's); none, the defaults. Kept as changes made for this cascade on
+    /// all devices at `at` (PLAN.md § Settings → Presets).
+    #[serde(default)]
+    settings: Option<Value>,
     filters: Value,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct StartOverBody {
+pub struct RenameBody {
+    name: String,
+    device_id: Uuid,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DuplicateBody {
     id: Uuid,
     source_quiz_id: Uuid,
     device_id: Uuid,
     at: DateTime<Utc>,
+    /// The original's settings as they are on the duplicating device, name ->
+    /// value: the copy's starting settings on every device.
+    #[serde(default)]
+    settings: Option<Value>,
 }
 
 struct NewCascade {
@@ -81,18 +97,26 @@ struct NewCascade {
     clear_threshold: i16,
     segment_size: i32,
     progression: Progression,
-    require_alphabetical: bool,
-    answer_mode: AnswerMode,
-    /// Start over copies the original's spec; creation stores the request's tree.
+    /// The cascade's starting settings (PLAN.md § Settings → Where a setting
+    /// applies) as JSON text: name -> {value, at}, made at creation.
+    settings: String,
+    /// Duplicate copies the original's spec; creation stores the request's tree.
     copy_of_spec: Option<Uuid>,
+}
+
+/// A cascade's name: 1–200 characters, none of them NUL.
+fn check_name(name: &str, errors: &mut Vec<PathError>) {
+    let n = name.chars().count();
+    if n == 0 || n > 200 {
+        errors.push(PathError::new(&[], "name", "The name must be 1–200 characters."));
+    } else if name.contains('\0') {
+        errors.push(PathError::new(&[], "name", crate::search::validate::NOT_STORABLE));
+    }
 }
 
 fn check_fields(state: &AppState, name: &str, threshold: i64, segment_size: i64) -> Result<(), ApiError> {
     let mut errors = Vec::new();
-    let n = name.chars().count();
-    if n == 0 || n > 200 {
-        errors.push(PathError::new(&[], "name", "The name must be 1–200 characters."));
-    }
+    check_name(name, &mut errors);
     if !(1..=100).contains(&threshold) {
         errors.push(PathError::new(&[], "clear_threshold", "The clear threshold is 1–100."));
     }
@@ -104,6 +128,54 @@ fn check_fields(state: &AppState, name: &str, threshold: i64, segment_size: i64)
         Ok(())
     } else {
         Err(path_errors(errors))
+    }
+}
+
+/// A new cascade's starting settings as the column holds them: each value
+/// a change made at the creation's `at`. A value out of range, or past the
+/// bounds, is a `400` on the field `settings`.
+fn starting_settings(values: Option<&Value>, at: DateTime<Utc>) -> Result<String, ApiError> {
+    let Some(v) = values.filter(|v| !v.is_null()) else { return Ok("{}".to_owned()) };
+    let m = super::settings::values_of(v)
+        .map_err(|_| path_errors(vec![PathError::new(&[], "settings", "The settings are not ones a cascade can hold.")]))?;
+    Ok(Value::Object(super::settings::stamped(&m, at)).to_string())
+}
+
+/// An account's cascades each have their own name, the Trash included
+/// (`UNIQUE (user_id, name)`): a `400` on the field `name`.
+fn name_taken(name: &str) -> ApiError {
+    path_errors(vec![PathError::new(
+        &[],
+        "name",
+        format!("You already have a cascade named “{name}”. Each cascade needs its own name, the Trash included."),
+    )])
+}
+
+async fn is_name_taken(db: &sqlx::PgPool, user: Uuid, name: &str) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query_scalar!("SELECT 1 AS \"one!\" FROM cascades WHERE user_id = $1 AND name = $2", user, name)
+        .fetch_optional(db)
+        .await?
+        .is_some())
+}
+
+/// The name Duplicate gives its new cascade: the original's with the next
+/// free number after it, "Sevens" → "Sevens (2)" → "Sevens (3)". The
+/// original's own number, if it has one, is replaced; a name at the
+/// 200-character limit is cut to make room.
+async fn numbered_name(db: &sqlx::PgPool, user: Uuid, original: &str) -> Result<String, sqlx::Error> {
+    let base = match original.rsplit_once(" (") {
+        Some((b, n)) if !b.is_empty() && n.ends_with(')') && n[..n.len() - 1].parse::<u32>().is_ok_and(|n| n >= 2) => b,
+        _ => original,
+    };
+    let mut n: u32 = 2;
+    loop {
+        let suffix = format!(" ({n})");
+        let room = 200 - suffix.chars().count();
+        let candidate: String = base.chars().take(room).chain(suffix.chars()).collect();
+        if !is_name_taken(db, user, &candidate).await? {
+            return Ok(candidate);
+        }
+        n += 1;
     }
 }
 
@@ -129,18 +201,9 @@ async fn existing(state: &AppState, user: &CurrentUser, id: Uuid) -> ApiResult<O
     }
 }
 
-async fn count_cascades(conn: &mut sqlx::PgConnection, user_id: Uuid) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM cascades WHERE user_id = $1"#, user_id)
-        .fetch_one(conn)
-        .await
-}
-
-fn limit_error(state: &AppState, count: i64) -> ApiError {
-    ApiError::Conflict(json!({ "error": "cascade_limit", "limit": state.config.max_cascades_per_user, "count": count }))
-}
-
 /// Runs the search before any transaction, then stores the cascade in one
-/// short transaction that locks the user's row and re-checks the limit.
+/// short transaction that locks the user's row and checks the storage limit
+/// (STORAGE_LIMIT_PLAN.md § S2) against what the new cascade will hold.
 async fn store(state: &AppState, user: &CurrentUser, n: NewCascade, p: Prepared) -> ApiResult<Response> {
     if let Some(r) = existing(state, user, n.id).await? {
         return Ok(r);
@@ -151,10 +214,11 @@ async fn store(state: &AppState, user: &CurrentUser, n: NewCascade, p: Prepared)
     if taken.is_some() {
         return Err(ApiError::conflict("invalid"));
     }
-    // A cheap limit check refuses an over-limit request without spending a search.
-    let count = count_cascades(&mut *state.db.acquire().await?, user.id).await?;
-    if count >= i64::from(state.config.max_cascades_per_user) {
-        return Err(limit_error(state, count));
+    // A cheap check refuses an account already at its limit without spending
+    // a search; what the cascade needs is not known until the search has run.
+    let usage = user.storage(state);
+    if !usage.fits(1) {
+        return Err(usage.refusal(0));
     }
     let keys = run(state, &p).await?;
     if keys.is_empty() {
@@ -166,23 +230,19 @@ async fn store(state: &AppState, user: &CurrentUser, n: NewCascade, p: Prepared)
     }
     let dist = &p.lexicon.distribution;
     let key_text: Vec<String> = keys.iter().map(|k| dist.to_magpie(k)).collect();
+    let key_bytes: i64 = key_text.iter().map(|k| k.len() as i64).sum();
+    // Duplicate's copy holds the same entries as the tree it was loaded into.
+    let needed = storage::new_cascade_bytes(keys.len() as i64, key_bytes, storage::spec_bytes(&p.tree));
     let count_q = keys.len() as i32;
-    let idx: Vec<i32> = (0..count_q).collect();
+    // One key per line, each ending with its line break.
+    let question_keys: String = key_text.iter().flat_map(|k| [k.as_str(), "\n"]).collect();
     let seed: u64 = rand::random();
-    let order = shuffle(&(0..count_q as u32).collect::<Vec<_>>(), seed);
-    let mut positions = vec![0i32; order.len()];
-    for (pos, &i) in order.iter().enumerate() {
-        positions[i as usize] = pos as i32;
-    }
-    let hash = questions_hash(&(0..count_q as u32).collect::<Vec<_>>());
+    let all: Vec<u32> = (0..count_q as u32).collect();
+    let hash = questions_hash(&all);
     let at = clamp_at(state, n.at);
 
     let mut tx = state.db.begin().await?;
     sqlx::query!("SELECT id FROM users WHERE id = $1 FOR UPDATE", user.id).fetch_one(&mut *tx).await?;
-    let count = count_cascades(&mut tx, user.id).await?;
-    if count >= i64::from(state.config.max_cascades_per_user) {
-        return Err(limit_error(state, count));
-    }
     let race = sqlx::query_scalar!("SELECT user_id FROM cascades WHERE id = $1", n.id)
         .fetch_optional(&mut *tx)
         .await?;
@@ -190,19 +250,27 @@ async fn store(state: &AppState, user: &CurrentUser, n: NewCascade, p: Prepared)
         drop(tx);
         return existing(state, user, n.id).await?.ok_or(ApiError::conflict("invalid"));
     }
+    // Checked under the lock, so two creations cannot both take the last space.
+    let usage = storage::usage(&mut tx, user.id, state.config.max_storage_bytes_per_user).await?;
+    if !usage.fits(needed) {
+        return Err(usage.refusal(needed));
+    }
     let seq = sqlx::query_scalar!("UPDATE users SET sync_seq = sync_seq + 1 WHERE id = $1 RETURNING sync_seq", user.id)
         .fetch_one(&mut *tx)
         .await?;
+    // The account's other devices hear of the new cascade once this commits (sync::notify).
+    crate::sync::notify::changed(&mut tx, user.id, Some(n.device_id)).await?;
     let spec_id = match n.copy_of_spec {
         Some(original) => copy_spec(&mut tx, user.id, original).await?,
         None => insert_spec(&mut tx, user.id, p.quiz_type, &p.tree, SpecKind::Cascade).await?,
     };
     let leave_set_id = if p.quiz_type.is_leave() { p.leaves.as_ref().map(|s| s.id) } else { None };
-    sqlx::query!(
+    let inserted = sqlx::query!(
         "INSERT INTO cascades (id, user_id, name, quiz_type, lexicon_id, leave_set_id, spec_id, clear_threshold,
-                               segment_size, progression, require_alphabetical, options_changed_at, options_seq,
-                               options_device_id, question_count, depth, peak_depth, updated_seq, answer_mode)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 1, 1, $13, $16)",
+                               segment_size, progression, options_changed_at, options_seq,
+                               options_device_id, question_count, depth, peak_depth, updated_seq, settings,
+                               storage_bytes, question_keys)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 1, 1, $12, $15::text::jsonb, $16, $17)",
         n.id,
         user.id,
         n.name,
@@ -213,42 +281,37 @@ async fn store(state: &AppState, user: &CurrentUser, n: NewCascade, p: Prepared)
         n.clear_threshold,
         n.segment_size,
         n.progression as Progression,
-        n.require_alphabetical,
         at,
         seq,
         n.device_id,
         count_q,
-        n.answer_mode as AnswerMode,
+        n.settings,
+        needed,
+        question_keys,
     )
     .execute(&mut *tx)
-    .await?;
-    sqlx::query!(
-        "INSERT INTO cascade_questions (cascade_id, idx, question_key)
-         SELECT $1, * FROM UNNEST($2::int4[], $3::text[])",
-        n.id,
-        &idx,
-        &key_text,
-    )
-    .execute(&mut *tx)
-    .await?;
-    // The Source quiz takes a copy of the cascade's options.
+    .await;
+    match inserted {
+        Ok(_) => {}
+        // Taken between the check before the search and now.
+        Err(sqlx::Error::Database(d)) if d.constraint() == Some("cascades_user_id_name_key") => {
+            return Err(name_taken(&n.name));
+        }
+        Err(e) => return Err(e.into()),
+    }
+    storage::add_to_user(&mut tx, user.id, needed).await?;
+    // The Source quiz holds no options: every level reads the cascade's.
     let inserted = sqlx::query!(
-        "INSERT INTO quizzes (id, cascade_id, user_id, level, origin, segment_size, progression,
-                              require_alphabetical, options_changed_at, options_seq, options_device_id,
-                              shuffle_seed, questions_hash, question_count, created_seq, updated_seq)
-         VALUES ($1, $2, $3, 1, 'source', $4, $5, $6, $7, $8, $9, $10, $11, $12, $8, $8)",
+        "INSERT INTO quizzes (id, cascade_id, user_id, level, origin, shuffle_seed, questions_hash, question_count,
+                              created_seq, updated_seq)
+         VALUES ($1, $2, $3, 1, 'source', $4, $5, $6, $7, $7)",
         n.source_quiz_id,
         n.id,
         user.id,
-        n.segment_size,
-        n.progression as Progression,
-        n.require_alphabetical,
-        at,
-        seq,
-        n.device_id,
         to_i64(seed),
         to_i64(hash),
         count_q,
+        seq,
     )
     .execute(&mut *tx)
     .await;
@@ -259,16 +322,7 @@ async fn store(state: &AppState, user: &CurrentUser, n: NewCascade, p: Prepared)
         }
         Err(e) => return Err(e.into()),
     }
-    sqlx::query!(
-        "INSERT INTO quiz_questions (quiz_id, question_idx, position, updated_seq)
-         SELECT $1, * , $4 FROM UNNEST($2::int4[], $3::int4[])",
-        n.source_quiz_id,
-        &idx,
-        &positions,
-        seq,
-    )
-    .execute(&mut *tx)
-    .await?;
+    crate::cards::insert(&mut tx, n.source_quiz_id, &all, true, seq).await?;
     tx.commit().await?;
 
     let mut conn = state.db.acquire().await?;
@@ -289,6 +343,10 @@ async fn create(
     if let Some(r) = existing(&state, &user, b.id).await? {
         return Ok(r);
     }
+    // Refused before the search is spent on it.
+    if is_name_taken(&state.db, user.id, &b.name).await? {
+        return Err(name_taken(&b.name));
+    }
     let p = prepare(&state, &b.lexicon, b.quiz_type, &b.filters)?;
     let n = NewCascade {
         id: b.id,
@@ -299,20 +357,21 @@ async fn create(
         clear_threshold: b.clear_threshold as i16,
         segment_size: b.segment_size as i32,
         progression: b.progression,
-        require_alphabetical: b.require_alphabetical,
-        answer_mode: b.answer_mode,
+        settings: starting_settings(b.settings.as_ref(), clamp_at(&state, b.at))?,
         copy_of_spec: None,
     };
     store(&state, &user, n, p).await
 }
 
-/// A new cascade with the same name, a private copy of the same filters, and
-/// the same threshold and quiz options. Subject to the cascade limit.
-async fn start_over(
+/// A new cascade named after the original with the next free number
+/// ([`numbered_name`]), a private copy of the same filters, the same
+/// threshold and quiz options, and the settings the request carries (the
+/// original's on the duplicating device). Subject to the storage limit.
+async fn duplicate(
     State(state): State<AppState>,
     Session(user): Session,
     Path(original): Path<Uuid>,
-    ApiJson(b): ApiJson<StartOverBody>,
+    ApiJson(b): ApiJson<DuplicateBody>,
 ) -> ApiResult<Response> {
     state.limits.search.check(&user.id)?;
     if let Some(r) = existing(&state, &user, b.id).await? {
@@ -321,7 +380,7 @@ async fn start_over(
     let mut conn = state.db.acquire().await?;
     let row = sqlx::query!(
         r#"SELECT c.name, c.spec_id, c.clear_threshold, c.segment_size, c.progression AS "progression: Progression",
-                  c.require_alphabetical, c.answer_mode AS "answer_mode: AnswerMode", l.name AS lexicon
+                  l.name AS lexicon
            FROM cascades c JOIN lexicons l ON l.id = c.lexicon_id WHERE c.id = $1 AND c.user_id = $2"#,
         original,
         user.id
@@ -331,21 +390,79 @@ async fn start_over(
     .ok_or(ApiError::NotFound)?;
     let (quiz_type, tree) = load_spec(&mut conn, row.spec_id).await?.ok_or(ApiError::NotFound)?;
     drop(conn);
+    let name = numbered_name(&state.db, user.id, &row.name).await?;
     let p = prepare(&state, &row.lexicon, quiz_type, &tree_to_json(&tree))?;
     let n = NewCascade {
         id: b.id,
         source_quiz_id: b.source_quiz_id,
         device_id: b.device_id,
         at: b.at,
-        name: row.name,
+        name,
         clear_threshold: row.clear_threshold,
         segment_size: row.segment_size,
         progression: row.progression,
-        require_alphabetical: row.require_alphabetical,
-        answer_mode: row.answer_mode,
+        settings: starting_settings(b.settings.as_ref(), clamp_at(&state, b.at))?,
         copy_of_spec: Some(row.spec_id),
     };
     store(&state, &user, n, p).await
+}
+
+/// A new name for one of the account's cascades, the Trash included
+/// (PLAN.md § API → Cascades and sync). Online only: the server checks the
+/// name against the account's others at once, so no device can hold a name
+/// another device has taken. The row is stamped like any other change, so the
+/// account's other devices pull it at their next sync, and hear of it at once
+/// on their change stream; the renaming device, named by `device_id`, applies
+/// the answer itself. The same name again is answered with the row, unchanged.
+async fn rename(
+    State(state): State<AppState>,
+    Session(user): Session,
+    Path(id): Path<Uuid>,
+    ApiJson(b): ApiJson<RenameBody>,
+) -> ApiResult<Response> {
+    let mut errors = Vec::new();
+    check_name(&b.name, &mut errors);
+    if !errors.is_empty() {
+        return Err(path_errors(errors));
+    }
+    let mut tx = state.db.begin().await?;
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE").bind(user.id).execute(&mut *tx).await?;
+    let current: Option<String> = sqlx::query_scalar("SELECT name FROM cascades WHERE id = $1 AND user_id = $2")
+        .bind(id)
+        .bind(user.id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let current = current.ok_or(ApiError::NotFound)?;
+    let mut seq: Option<i64> = None;
+    if current != b.name {
+        let s: i64 = sqlx::query_scalar("UPDATE users SET sync_seq = sync_seq + 1 WHERE id = $1 RETURNING sync_seq")
+            .bind(user.id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let renamed = sqlx::query("UPDATE cascades SET name = $2, updated_seq = $3 WHERE id = $1")
+            .bind(id)
+            .bind(&b.name)
+            .bind(s)
+            .execute(&mut *tx)
+            .await;
+        match renamed {
+            Ok(_) => {}
+            Err(sqlx::Error::Database(d)) if d.constraint() == Some("cascades_user_id_name_key") => {
+                return Err(name_taken(&b.name));
+            }
+            Err(e) => return Err(e.into()),
+        }
+        crate::sync::notify::changed(&mut tx, user.id, Some(b.device_id)).await?;
+        seq = Some(s);
+    }
+    tx.commit().await?;
+    let mut conn = state.db.acquire().await?;
+    let cascade = rows::cascade(&mut conn, user.id, id).await?.ok_or(ApiError::NotFound)?;
+    let mut body = json!({ "cascade": cascade });
+    if let Some(s) = seq {
+        body["sync_seq"] = json!(s.to_string());
+    }
+    Ok(Json(body).into_response())
 }
 
 // ---------------------------------------------------------------------------
@@ -416,37 +533,28 @@ async fn cards(
         return Err(ApiError::bad_request("keys_only"));
     }
     let row = sqlx::query!(
-        r#"SELECT c.quiz_type AS "quiz_type: QuizType", c.lexicon_id FROM cascades c WHERE c.id = $1 AND c.user_id = $2"#,
+        r#"SELECT c.quiz_type AS "quiz_type: QuizType", c.lexicon_id, l.definitions_revision,
+                  ls.values_revision AS "leave_values_revision?"
+           FROM cascades c JOIN lexicons l ON l.id = c.lexicon_id
+           LEFT JOIN leave_sets ls ON ls.id = c.leave_set_id
+           WHERE c.id = $1 AND c.user_id = $2"#,
         cascade_id,
         user.id
     )
     .fetch_optional(&state.db)
     .await?
     .ok_or(ApiError::NotFound)?;
+    let all = question_keys(&state.db, cascade_id).await?;
     let rows: Vec<(i32, String)> = match &listed {
-        Some(list) => sqlx::query!(
-            "SELECT idx, question_key FROM cascade_questions WHERE cascade_id = $1 AND idx = ANY($2) ORDER BY idx",
-            cascade_id,
-            list,
-        )
-        .fetch_all(&state.db)
-        .await?
-        .into_iter()
-        .map(|r| (r.idx, r.question_key))
-        .collect(),
+        Some(list) => {
+            let mut want: Vec<i32> = list.iter().copied().filter(|&i| i >= 0 && (i as usize) < all.len()).collect();
+            want.sort_unstable();
+            want.dedup();
+            want.into_iter().map(|i| (i, all[i as usize].clone())).collect()
+        }
         None => {
-            let end = from.saturating_add(limit).min(i64::from(i32::MAX));
-            sqlx::query!(
-                "SELECT idx, question_key FROM cascade_questions WHERE cascade_id = $1 AND idx >= $2 AND idx < $3 ORDER BY idx",
-                cascade_id,
-                from.min(i64::from(i32::MAX)) as i32,
-                end as i32,
-            )
-            .fetch_all(&state.db)
-            .await?
-            .into_iter()
-            .map(|r| (r.idx, r.question_key))
-            .collect()
+            let end = (from.saturating_add(limit)).min(all.len() as i64);
+            (from.min(end)..end).map(|i| (i as i32, all[i as usize].clone())).collect()
         }
     };
     let body = if keys_only {
@@ -455,8 +563,21 @@ async fn cards(
     } else {
         let snap = state.catalog.snapshot();
         let lex = snap.lexicons.get(&row.lexicon_id).ok_or(ApiError::Unavailable { retry_after_secs: 5 })?;
+        // Definitions are being replaced and this instance has not built the
+        // new index yet: a device would store the old text as the new
+        // revision's, so cards that carry definitions wait for it.
+        let with_definitions = row.quiz_type == QuizType::Definition || (row.quiz_type == QuizType::Anagram && definitions);
+        if with_definitions && lex.definitions_revision < row.definitions_revision {
+            return Err(ApiError::Unavailable { retry_after_secs: 5 });
+        }
         let dist = &lex.distribution;
         let leaves = snap.leave_set_for(lex.id);
+        // And likewise while a leave set's values are being replaced.
+        if let (QuizType::LeaveValue, Some(named)) = (row.quiz_type, row.leave_values_revision)
+            && leaves.is_none_or(|s| s.values_revision < named)
+        {
+            return Err(ApiError::Unavailable { retry_after_secs: 5 });
+        }
         let mut cards = Vec::with_capacity(rows.len());
         for (idx, question_key) in &rows {
             let answer = match row.quiz_type {
@@ -468,6 +589,9 @@ async fn cards(
                             let mut o = serde_json::Map::new();
                             o.insert("word".into(), json!(dist.to_magpie(&w.tiles)));
                             if hooks {
+                                // The word's rank by probability among the words of
+                                // its length, which a device can show beside its hooks.
+                                o.insert("probability_order".into(), json!(w.probability_order));
                                 o.insert("front_hooks".into(), json!(dist.to_magpie(&w.front_hooks)));
                                 o.insert("back_hooks".into(), json!(dist.to_magpie(&w.back_hooks)));
                                 o.insert("front_inner".into(), json!(w.has_front_inner_hook));
@@ -499,6 +623,7 @@ async fn cards(
                 if let Some(w) = lex.find(&tiles) {
                     card["word"] = json!({
                         "word": dist.to_magpie(&w.tiles),
+                        "probability_order": w.probability_order,
                         "front_hooks": dist.to_magpie(&w.front_hooks),
                         "back_hooks": dist.to_magpie(&w.back_hooks),
                         "front_inner": w.has_front_inner_hook,
@@ -513,4 +638,18 @@ async fn cards(
     let mut resp = Json(body).into_response();
     resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
     Ok(resp)
+}
+
+/// A cascade's question keys, by idx (`cascades.question_keys`).
+pub async fn question_keys(db: &sqlx::PgPool, cascade: Uuid) -> Result<Vec<String>, sqlx::Error> {
+    let text: Option<String> = sqlx::query_scalar("SELECT question_keys FROM cascades WHERE id = $1")
+        .bind(cascade)
+        .fetch_optional(db)
+        .await?;
+    Ok(text.map(|t| split_keys(&t)).unwrap_or_default())
+}
+
+/// The keys of a `question_keys` text, each ending with its line break.
+pub fn split_keys(text: &str) -> Vec<String> {
+    text.split_terminator('\n').map(str::to_owned).collect()
 }

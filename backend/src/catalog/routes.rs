@@ -17,18 +17,25 @@ use uuid::Uuid;
 use super::upload::{self, UploadErrors};
 use super::{ItemKind, store};
 use crate::app::AppState;
-use crate::auth::Admin;
+use crate::auth::{Admin, Session};
 use crate::auth::routes::ClientIp;
 use crate::error::{ApiError, ApiResult};
 
-/// Admin uploads are synchronous, with a 120-second timeout (PLAN.md § Upload limits).
-pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+/// Admin uploads are synchronous, with a timeout (PLAN.md § Upload limits).
+/// Five seconds inside the 120 seconds Nginx (`proxy_read_timeout`) and the
+/// load balancer (`idle_timeout`, infra/alb.tf) wait for an answer: at the
+/// same figure an upload that took the whole time could commit just as they
+/// gave up and be answered `504`.
+pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(115);
 
 pub fn router(state: &AppState) -> Router<AppState> {
     let uploads = Router::new()
         .route("/api/admin/letter-distributions", post(upload_distribution))
         .route("/api/admin/lexicons", post(upload_lexicon))
         .route("/api/admin/leave-sets", post(upload_leaves))
+        .route("/api/admin/lexicons/{id}/definitions", post(replace_definitions))
+        .route("/api/admin/lexicons/{id}/playability", post(replace_playabilities))
+        .route("/api/admin/leave-sets/{id}/values", post(replace_leave_values))
         .layer(DefaultBodyLimit::max(
             state.config.admin_upload_max_bytes as usize,
         ))
@@ -39,6 +46,8 @@ pub fn router(state: &AppState) -> Router<AppState> {
     Router::new()
         .route("/api/lexicons", get(lexicons))
         .route("/api/letter-distributions/{name}", get(letter_distribution))
+        .route("/api/lexicons/{name}/pack", get(pack_core))
+        .route("/api/lexicons/{name}/pack/definitions", get(pack_definitions))
         .route("/api/admin/catalog", get(admin_catalog))
         .route(
             "/api/admin/letter-distributions/{id}",
@@ -63,6 +72,10 @@ pub struct LexiconListing {
     max_order_rank: u32,
     max_leave_num_anagrams: Option<u32>,
     max_leave_order_rank: Option<u32>,
+    /// The revisions of the words this instance searches: a device refreshes
+    /// its packs for Search when they move (PLAN.md § Search page).
+    definitions_revision: i32,
+    playability_revision: i32,
 }
 
 /// Only items loaded by every live instance are listed, so no listed item can
@@ -117,9 +130,66 @@ async fn lexicons(
             max_order_rank: lex.max_order_rank,
             max_leave_num_anagrams: leaves.map(|s| s.max_num_anagrams),
             max_leave_order_rank: leaves.map(|s| s.max_order_rank),
+            definitions_revision: lex.definitions_revision,
+            playability_revision: lex.playability_revision,
         });
     }
     Ok(Json(out))
+}
+
+#[derive(Clone, Copy)]
+enum PackPart {
+    Core,
+    Definitions,
+}
+
+async fn pack_core(state: State<AppState>, session: Session, name: Path<String>) -> ApiResult<Response> {
+    pack(state, session, name, PackPart::Core).await
+}
+
+async fn pack_definitions(state: State<AppState>, session: Session, name: Path<String>) -> ApiResult<Response> {
+    pack(state, session, name, PackPart::Definitions).await
+}
+
+/// A lexicon for the device's own search (PLAN.md § Search page → Lexicon
+/// packs), in this instance's index's word order so the two parts line up:
+/// the core is `word⇥playability` lines, the definitions one line per word.
+/// Signed-in accounts only, under the search limit; the response is
+/// compressed like every API response, and `X-Lexicon-Revisions` names the
+/// `definitions.playability` revisions it was written at.
+async fn pack(State(state): State<AppState>, Session(user): Session, Path(name): Path<String>, part: PackPart) -> ApiResult<Response> {
+    state.limits.search.check(&user.id)?;
+    let Some(lex) = state.catalog.snapshot().lexicon_by_name(&name).cloned() else {
+        return Err(ApiError::NotFound);
+    };
+    let revisions = lex.revisions();
+    let body = tokio::task::spawn_blocking(move || {
+        let d = &lex.distribution;
+        let mut out = String::with_capacity(lex.words.len() * 16);
+        for w in &lex.words {
+            match part {
+                PackPart::Core => {
+                    out.push_str(&d.to_magpie(&w.tiles));
+                    out.push('\t');
+                    out.push_str(&w.playability.to_string());
+                }
+                PackPart::Definitions => out.push_str(&w.definition),
+            }
+            out.push('\n');
+        }
+        out
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.into()))?;
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8".to_owned()),
+            (axum::http::header::CACHE_CONTROL, "private, no-store".to_owned()),
+            (axum::http::HeaderName::from_static("x-lexicon-revisions"), format!("{}.{}", revisions.definitions, revisions.playability)),
+        ],
+        body,
+    )
+        .into_response())
 }
 
 #[derive(Serialize)]
@@ -139,6 +209,10 @@ async fn letter_distribution(
     Path(name): Path<String>,
 ) -> ApiResult<Response> {
     state.limits.catalog_ip.check(&ip)?;
+    // No name holds a NUL, and Postgres refuses one in a text parameter (a 500).
+    if name.contains('\0') {
+        return Err(ApiError::NotFound);
+    }
     let Some(id) = sqlx::query_scalar!("SELECT id FROM letter_distributions WHERE name = $1", name)
         .fetch_optional(&state.db)
         .await?
@@ -198,6 +272,7 @@ async fn admin_catalog(
         (by, loading)
     };
     let snap = state.catalog.snapshot();
+    let rows = RowBytes::read(&state.db).await?;
 
     let dists = sqlx::query!(
         r#"SELECT d.id, d.name, d.uploaded_at, u.username::text AS "uploaded_by?",
@@ -208,7 +283,7 @@ async fn admin_catalog(
     .fetch_all(&state.db)
     .await?;
     let lexicons = sqlx::query!(
-        r#"SELECT l.id, l.name, d.name AS dist, l.word_count, l.uploaded_at, u.username::text AS "uploaded_by?",
+        r#"SELECT l.id, l.name, d.name AS dist, l.word_count, l.definitions_revision, l.playability_revision, l.uploaded_at, u.username::text AS "uploaded_by?",
                   EXISTS (SELECT 1 FROM leave_sets s WHERE s.lexicon_id = l.id) AS "has_leave_set!",
                   (SELECT count(*) FROM cascades c WHERE c.lexicon_id = l.id
                      OR EXISTS (SELECT 1 FROM search_conditions sc
@@ -219,7 +294,7 @@ async fn admin_catalog(
     .fetch_all(&state.db)
     .await?;
     let leave_sets = sqlx::query!(
-        r#"SELECT s.id, l.name AS lexicon, s.leave_count, s.uploaded_at, u.username::text AS "uploaded_by?",
+        r#"SELECT s.id, l.name AS lexicon, s.leave_count, s.values_revision, s.uploaded_at, u.username::text AS "uploaded_by?",
                   (SELECT count(*) FROM cascades c WHERE c.leave_set_id = s.id) AS "cascade_count!"
            FROM leave_sets s JOIN lexicons l ON l.id = s.lexicon_id
            LEFT JOIN users u ON u.id = s.uploaded_by ORDER BY l.name"#
@@ -231,9 +306,11 @@ async fn admin_catalog(
         .into_iter()
         .map(|d| {
             let (by, loading) = load(ItemKind::LetterDistribution, i32::from(d.id));
+            // Its in-memory copy, a few hundred bytes, is not counted.
+            let storage = RowBytes::of(&rows.distributions, d.id.into());
             json!({ "id": d.id, "name": d.name, "tile_count": d.tile_count, "uploaded_by": d.uploaded_by,
                     "uploaded_at": d.uploaded_at, "lexicon_count": d.lexicon_count,
-                    "loaded_by": by, "loading": loading })
+                    "loaded_by": by, "loading": loading, "storage_bytes": storage })
         })
         .collect();
     let lexicons: Vec<_> = lexicons
@@ -241,10 +318,14 @@ async fn admin_catalog(
         .map(|l| {
             let (by, loading) = load(ItemKind::Lexicon, i32::from(l.id));
             let idx = snap.lexicons.get(&l.id);
+            let storage = RowBytes::of(&rows.lexicons, l.id.into())
+                + idx.map_or(0, |i| i.approx_bytes as i64);
             json!({ "id": l.id, "name": l.name, "letter_distribution": l.dist, "word_count": l.word_count,
                     "uploaded_by": l.uploaded_by, "uploaded_at": l.uploaded_at,
+                    "definitions_revision": l.definitions_revision,
+                    "playability_revision": l.playability_revision,
                     "has_leave_set": l.has_leave_set, "cascade_count": l.cascade_count,
-                    "loaded_by": by, "loading": loading,
+                    "loaded_by": by, "loading": loading, "storage_bytes": storage,
                     "index_bytes": idx.map(|i| i.approx_bytes), "build_ms": idx.map(|i| i.build_ms) })
         })
         .collect();
@@ -253,10 +334,12 @@ async fn admin_catalog(
         .map(|s| {
             let (by, loading) = load(ItemKind::LeaveSet, s.id);
             let idx = snap.leave_sets.get(&s.id);
-            json!({ "id": s.id, "lexicon": s.lexicon, "leave_count": s.leave_count,
+            let storage = RowBytes::of(&rows.leave_sets, s.id.into())
+                + idx.map_or(0, |i| i.approx_bytes as i64);
+            json!({ "id": s.id, "lexicon": s.lexicon, "leave_count": s.leave_count, "values_revision": s.values_revision,
                     "uploaded_by": s.uploaded_by, "uploaded_at": s.uploaded_at,
                     "cascade_count": s.cascade_count, "loaded_by": by, "loading": loading,
-                    "index_bytes": idx.map(|i| i.approx_bytes), "build_ms": idx.map(|i| i.build_ms) })
+                    "storage_bytes": storage, "index_bytes": idx.map(|i| i.approx_bytes), "build_ms": idx.map(|i| i.build_ms) })
         })
         .collect();
     Ok(Json(json!({
@@ -266,6 +349,83 @@ async fn admin_catalog(
         "lexicons": lexicons,
         "leave_sets": leave_sets,
     })))
+}
+
+/// What each catalog item's rows take in Postgres, keyed by item id.
+///
+/// An item's `storage_bytes` in the overview is everything the server keeps
+/// for it: these rows, plus its in-memory search index on this instance
+/// (`index_bytes`, the index's own estimate; nothing is written to disk). The
+/// rows are the item's own row in `letter_distributions`, `lexicons` or
+/// `leave_sets`, and its rows in `letter_distribution_tiles`, or its one packed
+/// row in `lexicon_words` (words, playabilities, definitions) or
+/// `leave_values`. In each table an
+/// item counts
+///
+/// - every row as stored: `pg_column_size` of the whole row, which includes
+///   the tuple header and counts a packed text at its stored, compressed
+///   size, plus the row's 4-byte line pointer; and
+/// - its share of the table's indexes (primary key and unique constraints) by
+///   row count, since every row has one entry in each.
+///
+/// Page headers, padding between rows and dead rows not yet vacuumed are left
+/// out, so the figures add up to a little less than the tables' size on disk.
+/// Each table is scanned once per request, which keeps the figure exact
+/// without storing a derived column.
+struct RowBytes {
+    distributions: HashMap<i64, i64>,
+    lexicons: HashMap<i64, i64>,
+    leave_sets: HashMap<i64, i64>,
+}
+
+impl RowBytes {
+    async fn read(db: &sqlx::PgPool) -> Result<Self, sqlx::Error> {
+        let mut out = RowBytes {
+            distributions: HashMap::new(),
+            lexicons: HashMap::new(),
+            leave_sets: HashMap::new(),
+        };
+        for (table, key) in [
+            ("letter_distributions", "id"),
+            ("letter_distribution_tiles", "letter_distribution_id"),
+        ] {
+            add_table_bytes(db, table, key, &mut out.distributions).await?;
+        }
+        for (table, key) in [("lexicons", "id"), ("lexicon_words", "lexicon_id")] {
+            add_table_bytes(db, table, key, &mut out.lexicons).await?;
+        }
+        for (table, key) in [("leave_sets", "id"), ("leave_values", "leave_set_id")] {
+            add_table_bytes(db, table, key, &mut out.leave_sets).await?;
+        }
+        Ok(out)
+    }
+
+    fn of(items: &HashMap<i64, i64>, id: i64) -> i64 {
+        items.get(&id).copied().unwrap_or(0)
+    }
+}
+
+/// Adds what each item's rows take in `table` (see [`RowBytes`]), the item
+/// being the `key` column. Both names are constants here, never input.
+async fn add_table_bytes(
+    db: &sqlx::PgPool,
+    table: &'static str,
+    key: &'static str,
+    into: &mut HashMap<i64, i64>,
+) -> Result<(), sqlx::Error> {
+    let sql = format!(
+        "WITH per AS (SELECT {key}::bigint AS id, count(*) AS n,
+                             sum(pg_column_size(t.*) + 4) AS b
+                      FROM {table} t GROUP BY 1)
+         SELECT id, (b + pg_indexes_size('{table}') * n / sum(n) OVER ())::bigint FROM per"
+    );
+    let rows: Vec<(i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .fetch_all(db)
+        .await?;
+    for (id, bytes) in rows {
+        *into.entry(id).or_default() += bytes;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -295,6 +455,10 @@ async fn read_form(mp: &mut Multipart) -> ApiResult<Form> {
             form.file = Some((filename, bytes.to_vec()));
         } else {
             let text = field.text().await.map_err(multipart_error)?;
+            // Postgres refuses a NUL in a text parameter: said here, not as a 500.
+            if text.contains('\0') {
+                return Err(form_error("a form field holds a NUL character"));
+            }
             form.fields.insert(name, text.trim().to_owned());
         }
     }
@@ -441,12 +605,19 @@ async fn upload_lexicon(
                 "there is no letter distribution named {dist_name:?}"
             ))
         })?;
-    let words = tokio::task::spawn_blocking(move || upload::parse_lexicon(&bytes, &dist))
-        .await
-        .map_err(|e| ApiError::Internal(e.into()))?
-        .map_err(upload_errors)?;
+    // Parsed and packed (compressed) off the async threads, before the transaction opens.
+    let (word_count, packed) = tokio::task::spawn_blocking(move || {
+        upload::parse_lexicon(&bytes, &dist).map(|words| {
+            let packed = store::pack_words(words.iter().map(|w| (w.word.as_str(), w.playability, w.definition.as_str())));
+            (words.len(), packed)
+        })
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.into()))?
+    .map_err(upload_errors)?;
+    let packed = packed.map_err(|e| ApiError::Internal(e.into()))?;
     let mut tx = state.db.begin().await?;
-    let id = match store::insert_lexicon(&mut tx, &name, dist_id, user.id, &words).await {
+    let id = match store::insert_lexicon(&mut tx, &name, dist_id, user.id, word_count, &packed).await {
         Ok(id) => id,
         Err(sqlx::Error::Database(d)) if d.constraint() == Some("lexicons_name_key") => {
             return Err(form_error(format!(
@@ -460,7 +631,206 @@ async fn upload_lexicon(
     trigger_reconcile(&state);
     Ok((
         StatusCode::CREATED,
-        Json(json!({ "id": id, "name": name, "letter_distribution": dist_name, "word_count": words.len() })),
+        Json(json!({ "id": id, "name": name, "letter_distribution": dist_name, "word_count": word_count })),
+    )
+        .into_response())
+}
+
+/// Replaces a lexicon's definitions (PLAN.md § Immutability and deletion →
+/// Replacing definitions, playabilities and leave values). The file is a lexicon file holding exactly the
+/// lexicon's words with their playabilities; only definitions may differ, and
+/// a changed playability is sent to [`replace_playabilities`]'s page.
+/// Every cascade on the lexicon is then seen by its devices at the new
+/// revision, and they fetch its answers again.
+async fn replace_definitions(
+    State(state): State<AppState>,
+    Admin(user): Admin,
+    Path(id): Path<i16>,
+    mut mp: Multipart,
+) -> ApiResult<Response> {
+    state.limits.admin_upload.check(&user.id)?;
+    let form = read_form(&mut mp).await?;
+    let (_, bytes) = form.file.ok_or_else(|| form_error("choose a file"))?;
+    let Some(row) = sqlx::query!("SELECT name, letter_distribution_id FROM lexicons WHERE id = $1", id)
+        .fetch_optional(&state.db)
+        .await?
+    else {
+        return Err(ApiError::NotFound);
+    };
+    let name = row.name;
+    let dist = store::load_distribution(&state.db, row.letter_distribution_id)
+        .await?
+        .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("lexicon without distribution")))?;
+    let (from, stored) = store::lexicon_words(&state.db, id).await?.ok_or(ApiError::NotFound)?;
+    // Parsed, compared and packed (compressed) off the async threads, before the transaction opens.
+    let (word_count, changed, packed) = tokio::task::spawn_blocking(move || -> anyhow::Result<Result<_, UploadErrors>> {
+        let parsed = match upload::parse_lexicon(&bytes, &dist) {
+            Ok(p) => p,
+            Err(e) => return Ok(Err(e)),
+        };
+        let stored = store::unpack_words(&stored)?;
+        let (words, changed) = match upload::replace_definitions(stored, parsed) {
+            Ok(r) => r,
+            Err(e) => return Ok(Err(e)),
+        };
+        let packed = if changed == 0 {
+            Vec::new()
+        } else {
+            store::pack_words(words.iter().map(|w| (w.0.as_str(), w.1, w.2.as_str())))?
+        };
+        Ok(Ok((words.len(), changed, packed)))
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.into()))?
+    .map_err(ApiError::Internal)?
+    .map_err(upload_errors)?;
+    if changed == 0 {
+        return Err(form_error(format!("every definition in the file is already {name}'s: nothing to replace")));
+    }
+    let mut tx = state.db.begin().await?;
+    let Some((revision, users)) = store::replace_definitions(&mut tx, id, from, &packed).await? else {
+        return Err(form_error(format!("{name}'s definitions or playabilities were replaced while this upload ran; upload it again")));
+    };
+    for u in &users {
+        crate::sync::notify::changed(&mut tx, *u, None).await?;
+    }
+    store::notify(&mut tx).await?;
+    tx.commit().await?;
+    trigger_reconcile(&state);
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "id": id, "name": name, "word_count": word_count,
+                     "definitions_changed": changed, "definitions_revision": revision })),
+    )
+        .into_response())
+}
+
+/// Replaces a lexicon's playabilities (PLAN.md § Immutability and deletion →
+/// Replacing definitions, playabilities and leave values), as
+/// [`replace_definitions`] does its definitions. The file is a lexicon file
+/// holding exactly the lexicon's words with their definitions; only
+/// playabilities may differ. Every instance then rebuilds the lexicon's
+/// index, and the two playability filters rank by the new values. No cascade
+/// changes and no device is told: a cascade's questions are the keys stored
+/// when it was created, and no card holds a playability or a rank.
+async fn replace_playabilities(
+    State(state): State<AppState>,
+    Admin(user): Admin,
+    Path(id): Path<i16>,
+    mut mp: Multipart,
+) -> ApiResult<Response> {
+    state.limits.admin_upload.check(&user.id)?;
+    let form = read_form(&mut mp).await?;
+    let (_, bytes) = form.file.ok_or_else(|| form_error("choose a file"))?;
+    let Some(row) = sqlx::query!("SELECT name, letter_distribution_id FROM lexicons WHERE id = $1", id)
+        .fetch_optional(&state.db)
+        .await?
+    else {
+        return Err(ApiError::NotFound);
+    };
+    let name = row.name;
+    let dist = store::load_distribution(&state.db, row.letter_distribution_id)
+        .await?
+        .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("lexicon without distribution")))?;
+    let (from, stored) = store::lexicon_words(&state.db, id).await?.ok_or(ApiError::NotFound)?;
+    // Parsed, compared and packed (compressed) off the async threads, before the transaction opens.
+    let (word_count, changed, packed) = tokio::task::spawn_blocking(move || -> anyhow::Result<Result<_, UploadErrors>> {
+        let parsed = match upload::parse_lexicon(&bytes, &dist) {
+            Ok(p) => p,
+            Err(e) => return Ok(Err(e)),
+        };
+        let stored = store::unpack_words(&stored)?;
+        let (words, changed) = match upload::replace_playabilities(stored, parsed) {
+            Ok(r) => r,
+            Err(e) => return Ok(Err(e)),
+        };
+        let packed = if changed == 0 {
+            Vec::new()
+        } else {
+            store::pack_words(words.iter().map(|w| (w.0.as_str(), w.1, w.2.as_str())))?
+        };
+        Ok(Ok((words.len(), changed, packed)))
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.into()))?
+    .map_err(ApiError::Internal)?
+    .map_err(upload_errors)?;
+    if changed == 0 {
+        return Err(form_error(format!("every playability in the file is already {name}'s: nothing to replace")));
+    }
+    let mut tx = state.db.begin().await?;
+    let Some(revision) = store::replace_playabilities(&mut tx, id, from, &packed).await? else {
+        return Err(form_error(format!("{name}'s playabilities or definitions were replaced while this upload ran; upload it again")));
+    };
+    store::notify(&mut tx).await?;
+    tx.commit().await?;
+    trigger_reconcile(&state);
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "id": id, "name": name, "word_count": word_count,
+                     "playabilities_changed": changed, "playability_revision": revision })),
+    )
+        .into_response())
+}
+
+/// Replaces a leave value set's values, as [`replace_definitions`] does a
+/// lexicon's definitions. The file is a leave values file holding exactly the
+/// set's leaves; only values may differ.
+async fn replace_leave_values(
+    State(state): State<AppState>,
+    Admin(user): Admin,
+    Path(id): Path<i32>,
+    mut mp: Multipart,
+) -> ApiResult<Response> {
+    state.limits.admin_upload.check(&user.id)?;
+    let form = read_form(&mut mp).await?;
+    let (_, bytes) = form.file.ok_or_else(|| form_error("choose a file"))?;
+    let (lexicon_id, from_revision, stored) = store::leave_set_values(&state.db, id).await?.ok_or(ApiError::NotFound)?;
+    let row = sqlx::query!("SELECT name, letter_distribution_id FROM lexicons WHERE id = $1", lexicon_id)
+        .fetch_one(&state.db)
+        .await?;
+    let lexicon = row.name;
+    let dist = store::load_distribution(&state.db, row.letter_distribution_id)
+        .await?
+        .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("lexicon without distribution")))?;
+    let (leave_count, changed, packed) = tokio::task::spawn_blocking(move || -> anyhow::Result<Result<_, UploadErrors>> {
+        let parsed = match upload::parse_leaves(&bytes, &dist) {
+            Ok(p) => p,
+            Err(e) => return Ok(Err(e)),
+        };
+        let stored = store::unpack_leaves(&stored)?;
+        let (leaves, changed) = match upload::replace_leave_values(stored, parsed) {
+            Ok(r) => r,
+            Err(e) => return Ok(Err(e)),
+        };
+        let packed = if changed == 0 {
+            Vec::new()
+        } else {
+            store::pack_leaves(leaves.iter().map(|l| (l.0.as_str(), l.1)))?
+        };
+        Ok(Ok((leaves.len(), changed, packed)))
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.into()))?
+    .map_err(ApiError::Internal)?
+    .map_err(upload_errors)?;
+    if changed == 0 {
+        return Err(form_error(format!("every value in the file is already {lexicon}'s: nothing to replace")));
+    }
+    let mut tx = state.db.begin().await?;
+    let Some((revision, users)) = store::replace_leave_values(&mut tx, id, from_revision, &packed).await? else {
+        return Err(form_error(format!("{lexicon}'s leave values were replaced while this upload ran; upload it again")));
+    };
+    for u in &users {
+        crate::sync::notify::changed(&mut tx, *u, None).await?;
+    }
+    store::notify(&mut tx).await?;
+    tx.commit().await?;
+    trigger_reconcile(&state);
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "id": id, "lexicon": lexicon, "leave_count": leave_count,
+                     "values_changed": changed, "values_revision": revision })),
     )
         .into_response())
 }
@@ -493,12 +863,18 @@ async fn upload_leaves(
     let dist = store::load_distribution(&state.db, row.letter_distribution_id)
         .await?
         .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("lexicon without distribution")))?;
-    let leaves = tokio::task::spawn_blocking(move || upload::parse_leaves(&bytes, &dist))
-        .await
-        .map_err(|e| ApiError::Internal(e.into()))?
-        .map_err(upload_errors)?;
+    let (leave_count, packed) = tokio::task::spawn_blocking(move || {
+        upload::parse_leaves(&bytes, &dist).map(|leaves| {
+            let packed = store::pack_leaves(leaves.iter().map(|l| (l.leave.as_str(), l.value)));
+            (leaves.len(), packed)
+        })
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.into()))?
+    .map_err(upload_errors)?;
+    let packed = packed.map_err(|e| ApiError::Internal(e.into()))?;
     let mut tx = state.db.begin().await?;
-    let id = match store::insert_leave_set(&mut tx, row.id, user.id, &leaves).await {
+    let id = match store::insert_leave_set(&mut tx, row.id, user.id, leave_count, &packed).await {
         Ok(id) => id,
         Err(sqlx::Error::Database(d)) if d.constraint() == Some("leave_sets_lexicon_id_key") => {
             return Err(form_error(format!("{lexicon} already has leave values")));
@@ -510,7 +886,7 @@ async fn upload_leaves(
     trigger_reconcile(&state);
     Ok((
         StatusCode::CREATED,
-        Json(json!({ "id": id, "lexicon": lexicon, "leave_count": leaves.len() })),
+        Json(json!({ "id": id, "lexicon": lexicon, "leave_count": leave_count })),
     )
         .into_response())
 }

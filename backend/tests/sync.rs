@@ -51,6 +51,121 @@ async fn a_repeated_operation_is_applied_once_with_the_same_result(pool: sqlx::P
 /// A finish whose seed and resulting hash are both above 2^63: stored as
 /// negative BIGINTs, answered, pulled and repeated as unsigned decimal text;
 /// the seed recognised as a later grade's attempt_seed.
+/// A batch's grades and cursor moves leave exactly what each left when it
+/// was applied alone, from less work: the cascade's row is written once for
+/// them (it used to be once a grade), and they share one savepoint (it used
+/// to be one each, a subtransaction apiece).
+#[sqlx::test]
+async fn a_batch_of_grades_writes_its_cascade_row_once_and_leaves_what_each_grade_left(pool: sqlx::PgPool) {
+    use chrono::Timelike;
+    let app = app(pool).await;
+    let mut d = device(&app, "alice").await;
+    let s = cascade(&app, &mut d, Setup::new(600)).await; // three chunks of questions
+    sqlx::raw_sql(
+        "CREATE TABLE wf_cascade_writes (n int);
+         CREATE FUNCTION wf_count() RETURNS trigger AS $$
+         BEGIN INSERT INTO wf_cascade_writes VALUES (1); RETURN NEW; END $$ LANGUAGE plpgsql;
+         CREATE TRIGGER wf_count AFTER UPDATE ON cascades FOR EACH ROW EXECUTE FUNCTION wf_count();",
+    )
+    .execute(app.db())
+    .await
+    .unwrap();
+    // A second device, up to date before the batch.
+    let mut other = d.sibling(&app);
+    other.qrf = d.qrf.clone();
+    other.sync_all(vec![]).await;
+    let q = quiz_now(&app, s.source_id).await;
+    // Device times ahead of the row's own (and inside the five minutes a
+    // device's clock may lead by), out of order: the latest is the third's.
+    let base = Utc::now().with_nanosecond(0).unwrap();
+    let grade = |d: &mut Device<'_>, idx: u32, g: &str, secs: i64| {
+        let fields = json!({ "quiz_id": s.source_id, "attempt": q.attempt, "attempt_seed": q.seed, "question_idx": idx, "grade": g });
+        d.op_at("grade", fields, base + Duration::seconds(secs))
+    };
+    let ops = vec![
+        grade(&mut d, 0, "correct", 60),
+        grade(&mut d, 300, "missed", 70),
+        d.op("move_cursor", json!({ "quiz_id": s.source_id, "attempt": q.attempt, "attempt_seed": q.seed, "position": 2 })),
+        grade(&mut d, 599, "correct", 180),
+        grade(&mut d, 0, "missed", 120), // the first question regraded
+        // Rejected, in the middle of the run: another attempt's.
+        d.op("grade", json!({ "quiz_id": s.source_id, "attempt": q.attempt + 1, "attempt_seed": q.seed, "question_idx": 7, "grade": "correct" })),
+        grade(&mut d, 301, "correct", 90),
+    ];
+    let r = d.sync(ops).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let statuses: Vec<Value> = (0..7).map(|i| result(&r, i)["status"].clone()).collect();
+    assert_eq!(statuses, ["applied", "applied", "applied", "applied", "applied", "rejected", "applied"].map(Value::from));
+    assert_eq!(result(&r, 5)["reason"], "stale_attempt");
+    let seq: i64 = r.json()["sync_seq"].as_str().unwrap().parse().unwrap();
+
+    let writes: i64 = sqlx::query_scalar("SELECT count(*) FROM wf_cascade_writes").fetch_one(app.db()).await.unwrap();
+    assert_eq!(writes, 1, "the cascade's row is written once for the batch's grades");
+    let (activity, cascade_seq): (chrono::DateTime<Utc>, i64) =
+        sqlx::query_as("SELECT last_activity_at, updated_seq FROM cascades WHERE id = $1").bind(s.cascade_id).fetch_one(app.db()).await.unwrap();
+    assert_eq!((activity, cascade_seq), (base + Duration::seconds(180), seq), "the latest of the grades' times, and the request's sequence");
+    let (correct, missed, cursor, quiz_activity, quiz_seq): (i32, i32, i32, chrono::DateTime<Utc>, i64) =
+        sqlx::query_as("SELECT correct_count, missed_count, cursor, last_activity_at, updated_seq FROM quizzes WHERE id = $1")
+            .bind(s.source_id)
+            .fetch_one(app.db())
+            .await
+            .unwrap();
+    assert_eq!((correct, missed, cursor, quiz_activity, quiz_seq), (2, 2, 2, base + Duration::seconds(180), seq));
+    // One subtransaction wrote all three chunks: rows written under separate
+    // savepoints carry separate transaction ids.
+    let writers: i64 = sqlx::query_scalar("SELECT count(DISTINCT xmin::text) FROM quiz_cards WHERE quiz_id = $1 AND cards IS NOT NULL")
+        .bind(s.source_id)
+        .fetch_one(app.db())
+        .await
+        .unwrap();
+    assert_eq!(writers, 1, "the batch's grades share one savepoint");
+
+    // The other device's next pull has the cascade, the quiz and the four
+    // graded questions: all three were stamped with this request's sequence.
+    let (_, pages) = other.sync_all(vec![]).await;
+    assert!(rows(&pages, "cascades").iter().any(|c| c["id"] == json!(s.cascade_id)), "the cascade is pulled");
+    assert!(rows(&pages, "quizzes").iter().any(|c| c["id"] == json!(s.source_id)), "the quiz is pulled");
+    let graded: usize = rows(&pages, "quiz_questions").iter().map(|g| g["question_idx"].as_array().unwrap().len()).sum();
+    assert_eq!(graded, 4);
+}
+
+/// An operation that is neither a grade nor a cursor move finds the cascade's
+/// row as the grades before it left it: here a trash, which stamps the row
+/// itself, between two runs of grades (the second run rejected, in the Trash).
+#[sqlx::test]
+async fn the_cascade_row_is_written_before_an_operation_of_another_kind(pool: sqlx::PgPool) {
+    use chrono::Timelike;
+    let app = app(pool).await;
+    let mut d = device(&app, "alice").await;
+    let s = cascade(&app, &mut d, Setup::new(4)).await;
+    sqlx::raw_sql(
+        "CREATE TABLE wf_cascade_writes (at timestamptz, trashed boolean);
+         CREATE FUNCTION wf_count() RETURNS trigger AS $$
+         BEGIN INSERT INTO wf_cascade_writes VALUES (NEW.last_activity_at, NEW.trashed_at IS NOT NULL); RETURN NEW; END $$ LANGUAGE plpgsql;
+         CREATE TRIGGER wf_count AFTER UPDATE ON cascades FOR EACH ROW EXECUTE FUNCTION wf_count();",
+    )
+    .execute(app.db())
+    .await
+    .unwrap();
+    let q = quiz_now(&app, s.source_id).await;
+    let base = Utc::now().with_nanosecond(0).unwrap();
+    let grade = |d: &mut Device<'_>, idx: u32, secs: i64| {
+        let fields = json!({ "quiz_id": s.source_id, "attempt": q.attempt, "attempt_seed": q.seed, "question_idx": idx, "grade": "correct" });
+        d.op_at("grade", fields, base + Duration::seconds(secs))
+    };
+    let ops = vec![grade(&mut d, 0, 100), grade(&mut d, 1, 90), d.op("trash_cascade", json!({ "cascade_id": s.cascade_id })), grade(&mut d, 2, 200)];
+    let r = d.sync(ops).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let statuses: Vec<Value> = (0..4).map(|i| result(&r, i)["status"].clone()).collect();
+    assert_eq!(statuses, ["applied", "applied", "applied", "rejected"].map(Value::from), "{:?}", r.json()["results"]);
+    // The grades' write, then the trash's own; the rejected grade writes nothing.
+    let writes: Vec<(chrono::DateTime<Utc>, bool)> =
+        sqlx::query_as("SELECT at, trashed FROM wf_cascade_writes ORDER BY ctid").fetch_all(app.db()).await.unwrap();
+    assert_eq!(writes.len(), 2, "{writes:?}");
+    assert_eq!(writes[0], (base + Duration::seconds(100), false), "the trash found the row as the two grades left it");
+    assert!(writes[1].1);
+}
+
 #[sqlx::test]
 async fn sixty_four_bit_values_travel_as_unsigned_text(pool: sqlx::PgPool) {
     let app = app(pool).await;
@@ -124,7 +239,7 @@ async fn operations_apply_in_device_seq_order_and_a_rejection_does_not_stop_the_
 /// "The request-level 400s, each leaving nothing written and no operation recorded".
 #[sqlx::test]
 async fn request_level_400s(pool: sqlx::PgPool) {
-    let app = TestApp::with(pool, &[("SYNC_MAX_OPS", "3"), ("MAX_CASCADES_PER_USER", "2")]).await;
+    let app = TestApp::with(pool, &[("SYNC_MAX_OPS", "3")]).await;
     let mut d = device(&app, "alice").await;
     let ops: Vec<Value> = (0..4).map(|_| d.op("trash_cascade", json!({ "cascade_id": Uuid::new_v4() }))).collect();
     let base = json!({ "device_id": d.id, "app_version": 1, "cursor": d.cursor, "question_rows_for": [] });
@@ -134,11 +249,24 @@ async fn request_level_400s(pool: sqlx::PgPool) {
     cases.push(("SYNC_MAX_OPS + 1", b));
     let mut b = base.clone();
     b["ops"] = json!([ops[0]]);
-    b["page_token"] = json!("x");
+    // A token the server would take on its own, so the operation is what is refused.
+    let token = acrodont::sync::pull::PageToken {
+        u: d.client.user_id.unwrap(),
+        cur: None,
+        ceil: 0,
+        qrf: vec![],
+        table: 0,
+        after: vec![],
+    }
+    .encode();
+    b["page_token"] = json!(token);
+    let mut alone = base.clone();
+    alone["page_token"] = json!(token);
+    assert_eq!(d.raw_sync(alone).await.status, StatusCode::OK, "the token without an operation");
     cases.push(("page_token with an operation", b));
     let mut b = base.clone();
-    b["question_rows_for"] = json!([Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()]);
-    cases.push(("question_rows_for over the cascade limit", b));
+    b["question_rows_for"] = json!((0..=acrodont::config::MAX_QUESTION_ROWS_FOR).map(|_| Uuid::new_v4()).collect::<Vec<_>>());
+    cases.push(("question_rows_for past MAX_QUESTION_ROWS_FOR", b));
     let mut b = base.clone();
     let mut o = ops[0].clone();
     o["device_id"] = json!(d.id);
@@ -148,10 +276,26 @@ async fn request_level_400s(pool: sqlx::PgPool) {
     b["app_version"] = json!("1.2.3");
     cases.push(("non-numeric app_version", b));
     let mut b = base.clone();
-    let mut o = d.op("set_quiz_options", json!({ "quiz_id": Uuid::new_v4(), "segment_size": 5, "colour": "red" }));
+    let mut o = d.op("set_cascade_options", json!({ "cascade_id": Uuid::new_v4(), "segment_size": 5, "colour": "red" }));
     o["x"] = json!(1);
     b["ops"] = json!([o]);
     cases.push(("an options op with another field", b));
+    // A cascade's settings are their own operation, never an options one.
+    let mut b = base.clone();
+    b["ops"] = json!([d.op("set_cascade_options", json!({ "cascade_id": Uuid::new_v4(), "settings": { "show_hooks": false } }))]);
+    cases.push(("an options op carrying settings", b));
+    let mut b = base.clone();
+    b["ops"] = json!([d.op("set_cascade_settings", json!({ "cascade_id": Uuid::new_v4(), "settings": {}, "segment_size": 5 }))]);
+    cases.push(("a settings op with another field", b));
+    let mut b = base.clone();
+    b["presets_version"] = json!("one");
+    cases.push(("a presets_version that is no number", b));
+    // A NUL is text Postgres cannot hold, in a shared setting's value at any depth.
+    for value in [json!("a\u{0}b"), json!({ "inner": ["\u{0}"] }), json!({ "k\u{0}": 1 })] {
+        let mut b = base.clone();
+        b["settings"] = json!({ "border_px": { "value": value, "at": "2026-11-11T10:00:00Z" } });
+        cases.push(("a NUL in a shared setting", b));
+    }
     for (what, body) in cases {
         let r = d.raw_sync(body).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{what}");
@@ -260,44 +404,41 @@ async fn app_versions_and_simple_rejections(pool: sqlx::PgPool) {
     assert_eq!(result(&d.sync(vec![p]).await, 0)["reason"], "not_found");
 }
 
-/// Invalid option, preference and binding values are `invalid` before any
+/// Invalid option and setting values are `invalid` before any
 /// write: the row unchanged and nothing recorded as `error`.
 #[sqlx::test]
 async fn out_of_range_values_are_invalid_never_error(pool: sqlx::PgPool) {
     let app = app(pool).await;
     let mut d = device(&app, "alice").await;
     let s = cascade(&app, &mut d, Setup::new(10)).await;
-    let bindings = |code: &str, kind: &str| json!([
-        { "action": "show_next", "kind": kind, "code": code },
-        { "action": "toggle_grade", "kind": "key", "code": "KeyX" },
-        { "action": "previous", "kind": "key", "code": "Backspace" }]);
     let ops = vec![
         d.op("set_cascade_options", json!({ "cascade_id": s.cascade_id, "segment_size": 3 })),
-        d.op("set_quiz_options", json!({ "quiz_id": s.source_id, "segment_size": 300001 })),
-        d.op("set_quiz_options", json!({ "quiz_id": s.source_id, "segment_size": 1 })),
+        d.op("set_cascade_options", json!({ "cascade_id": s.cascade_id, "segment_size": 300001 })),
+        d.op("set_cascade_options", json!({ "cascade_id": s.cascade_id, "segment_size": 1 })),
         d.op("set_cascade_options", json!({ "cascade_id": s.cascade_id, "progression": "spiral" })),
-        d.op("set_preferences", json!({ "default_clear_threshold": 0 })),
-        d.op("set_preferences", json!({ "leave_value_decimals": 4 })),
-        d.op("set_bindings", json!({ "bindings": bindings("Escape", "key") })),
-        d.op("set_bindings", json!({ "bindings": bindings("thumb", "mouse_button") })),
-        // Any number per action, but never none: Previous is left without one.
-        d.op("set_bindings", json!({ "bindings": [
-            { "action": "show_next", "kind": "key", "code": "Space" }, { "action": "show_next", "kind": "key", "code": "KeyA" },
-            { "action": "show_next", "kind": "key", "code": "KeyB" }, { "action": "show_next", "kind": "key", "code": "KeyC" },
-            { "action": "toggle_grade", "kind": "key", "code": "KeyX" }] })),
-        d.op("set_cascade_options", json!({ "cascade_id": s.cascade_id, "answer_mode": "spoken" })),
+        d.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": { "leave_value_decimals": 4 } })),
+        d.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": { "leave_value_decimals": -1 } })),
+        d.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": { "leave_value_decimals": "2" } })),
+        d.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": { "leave_value_decimals": 1.5 } })),
+        d.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": { "show_definitions": "no" } })),
+        d.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": { "show_hooks": 0 } })),
+        d.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": { "reveal_correct": "missed" } })),
+        d.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": { "answer_mode": "spoken" } })),
+        d.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": { "Bad-Name": 1 } })),
+        d.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": { "question_font": "a\u{0}b" } })),
+        d.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": { "bindings": "x".repeat(17 * 1024) } })),
+        d.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": "show_hooks" })),
+        d.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": {} })),
     ];
     let r = d.sync(ops).await;
     for x in r.json()["results"].as_array().unwrap() {
         assert_eq!(x["reason"], "invalid", "{x}");
     }
-    let (seg, thr): (i32, i16) = sqlx::query_as(
-        "SELECT c.segment_size, p.default_clear_threshold FROM cascades c JOIN user_preferences p ON p.user_id = c.user_id",
-    )
-    .fetch_one(app.db())
-    .await
-    .unwrap();
-    assert_eq!((seg, thr), (0, 80));
+    let (seg, settings): (i32, String) = sqlx::query_as("SELECT segment_size, settings::text FROM cascades")
+        .fetch_one(app.db())
+        .await
+        .unwrap();
+    assert_eq!((seg, settings.as_str()), (0, "{}"));
     let errors: i64 = sqlx::query_scalar("SELECT count(*) FROM sync_operations WHERE reason = 'error'").fetch_one(app.db()).await.unwrap();
     assert_eq!(errors, 0);
     // The schema refuses such a row directly.
@@ -305,10 +446,34 @@ async fn out_of_range_values_are_invalid_never_error(pool: sqlx::PgPool) {
     assert!(r.is_err());
 }
 
-/// "`set_quiz_options` naming progression or segment_size for a segment-chain
-/// quiz, or progression for the Source quiz, is rejected as invalid".
+/// An operation type the server does not know is `invalid`, not recorded, and
+/// does not stop the batch. Controls are the device's own, so `set_bindings`
+/// is one of these, and no setting is the account's, so `set_preferences` is too.
 #[sqlx::test]
-async fn chain_and_source_options(pool: sqlx::PgPool) {
+async fn an_unknown_operation_type_is_invalid(pool: sqlx::PgPool) {
+    let app = app(pool).await;
+    let mut d = device(&app, "alice").await;
+    let s = cascade(&app, &mut d, Setup::new(3)).await;
+    let ops = vec![
+        d.op("set_bindings", json!({ "bindings": [{ "action": "show_next", "kind": "key", "code": "Space" }] })),
+        d.op("teleport", json!({})),
+        d.op("set_preferences", json!({ "reveal_correct": false })),
+        d.op("trash_cascade", json!({ "cascade_id": s.cascade_id })),
+    ];
+    let r = d.sync(ops).await;
+    assert_eq!(result(&r, 0)["reason"], "invalid");
+    assert_eq!(result(&r, 1)["reason"], "invalid");
+    assert_eq!(result(&r, 2)["reason"], "invalid");
+    assert_eq!(result(&r, 3)["status"], "applied");
+    let types: Vec<String> = sqlx::query_scalar("SELECT op_type::text FROM sync_operations").fetch_all(app.db()).await.unwrap();
+    assert!(types.iter().all(|t| t == "trash_cascade"), "{types:?}");
+}
+
+/// A quiz has no options of its own: `set_quiz_options` is no operation, so
+/// it is rejected as invalid like any unknown type, for a chain quiz and the
+/// Source quiz alike, and is never recorded.
+#[sqlx::test]
+async fn no_quiz_has_options_of_its_own(pool: sqlx::PgPool) {
     let app = app(pool).await;
     let mut d = device(&app, "alice").await;
     let mut setup = Setup::new(10);
@@ -322,10 +487,14 @@ async fn chain_and_source_options(pool: sqlx::PgPool) {
     ops.push(d.op("set_quiz_options", json!({ "quiz_id": chain, "progression": "ladder" })));
     ops.push(d.op("set_quiz_options", json!({ "quiz_id": chain, "segment_size": 5 })));
     ops.push(d.op("set_quiz_options", json!({ "quiz_id": s.source_id, "progression": "drill" })));
-    ops.push(d.op("set_quiz_options", json!({ "quiz_id": chain, "require_alphabetical": true })));
     let r = d.sync(ops).await;
     let reasons: Vec<Value> = r.json()["results"].as_array().unwrap()[6..].iter().map(|x| x["reason"].clone()).collect();
-    assert_eq!(reasons, [json!("invalid"), json!("invalid"), json!("invalid"), Value::Null]);
+    assert_eq!(reasons, [json!("invalid"), json!("invalid"), json!("invalid")]);
+    let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM sync_operations WHERE op_type::text NOT IN ('grade', 'finish_segment')")
+        .fetch_one(app.db())
+        .await
+        .unwrap();
+    assert_eq!(recorded, 0);
 }
 
 /// finish_segment refusals, and the race for one boundary.
@@ -435,7 +604,7 @@ async fn cursor_bounds_and_gaps(pool: sqlx::PgPool) {
     assert_eq!(result(&r, 0)["status"], "applied");
     assert_eq!(result(&r, 1)["reason"], "bad_cursor");
     // With no segments, at the question count.
-    let o = d.op("set_quiz_options", json!({ "quiz_id": s.source_id, "segment_size": 0 }));
+    let o = d.op("set_cascade_options", json!({ "cascade_id": s.cascade_id, "segment_size": 0 }));
     d.sync(vec![o]).await;
     let ops = vec![mv(&mut d, 10), mv(&mut d, 9)];
     let r = d.sync(ops).await;
@@ -488,8 +657,9 @@ async fn finishes_across_devices(pool: sqlx::PgPool) {
     assert_eq!(result(&r, 0)["reason"], "stale_attempt");
 }
 
-/// "Options and preference operations resolve whole", timestamps and seen_seq,
-/// clamping, and a device's own changes never competing on timestamps.
+/// Options operations resolve whole, a cascade's settings with its options:
+/// timestamps and seen_seq, clamping, and a device's own changes never
+/// competing on timestamps.
 #[sqlx::test]
 async fn latest_wins_whole(pool: sqlx::PgPool) {
     let app = app(pool).await;
@@ -510,25 +680,35 @@ async fn latest_wins_whole(pool: sqlx::PgPool) {
     // Having seen it (seen_seq), an older timestamp still applies.
     let oa = a.op_at("set_cascade_options", json!({ "cascade_id": s.cascade_id, "segment_size": 5 }), t0);
     assert_eq!(result(&a.sync(vec![oa]).await, 0)["status"], "applied");
-    // Preferences likewise.
-    let pb = b.op_at("set_preferences", json!({ "default_clear_threshold": 60 }), t0 + Duration::seconds(5));
-    b.sync(vec![pb]).await;
-    let mut stale = a.op_at("set_preferences", json!({ "leave_value_decimals": 2 }), t0 + Duration::seconds(4));
-    stale["seen_seq"] = json!(0);
-    assert_eq!(result(&a.sync(vec![stale]).await, 0)["reason"], "stale");
+    // The cascade's settings are not options: merged per setting, the later
+    // `at` winning, so A's change to another setting is kept beside B's, and
+    // A's older change to B's setting is applied but loses to it.
+    let pb = b.op_at("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": { "show_hooks": false } }), t0 + Duration::seconds(5));
+    assert_eq!(result(&b.sync(vec![pb]).await, 0)["status"], "applied");
+    let mut other = a.op_at(
+        "set_cascade_settings",
+        json!({ "cascade_id": s.cascade_id, "settings": { "leave_value_decimals": 2, "show_hooks": true } }),
+        t0 + Duration::seconds(4),
+    );
+    other["seen_seq"] = json!(0);
+    assert_eq!(result(&a.sync(vec![other]).await, 0)["status"], "applied");
+    let settings: String = sqlx::query_scalar("SELECT settings::text FROM cascades").fetch_one(app.db()).await.unwrap();
+    let settings: Value = serde_json::from_str(&settings).unwrap();
+    assert_eq!(settings["show_hooks"]["value"], json!(false), "the later change of a setting wins");
+    assert_eq!(settings["leave_value_decimals"]["value"], json!(2), "another setting's change is kept");
     // Two changes from one device with a clock a day ahead, in one batch: both applied.
     let mut fast = b.sibling(&app);
     fast.skew = Duration::days(1);
-    let o1 = fast.op("set_quiz_options", json!({ "quiz_id": s.source_id, "segment_size": 5 }));
-    let o2 = fast.op("set_quiz_options", json!({ "quiz_id": s.source_id, "segment_size": 6 }));
-    let p1 = fast.op("set_preferences", json!({ "default_clear_threshold": 70 }));
-    let p2 = fast.op("set_preferences", json!({ "default_clear_threshold": 71 }));
+    let o1 = fast.op("set_cascade_options", json!({ "cascade_id": s.cascade_id, "segment_size": 5 }));
+    let o2 = fast.op("set_cascade_options", json!({ "cascade_id": s.cascade_id, "segment_size": 6 }));
+    let p1 = fast.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": { "reveal_correct": false } }));
+    let p2 = fast.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": { "leave_value_decimals": 3 } }));
     let r = fast.sync(vec![o1, o2, p1, p2]).await;
     for i in 0..4 {
         assert_eq!(result(&r, i)["status"], "applied", "{i}");
     }
-    let clamped: bool = sqlx::query_scalar("SELECT options_changed_at <= now() + interval '5 minutes' FROM quizzes WHERE id = $1")
-        .bind(s.source_id)
+    let clamped: bool = sqlx::query_scalar("SELECT options_changed_at <= now() + interval '5 minutes' FROM cascades WHERE id = $1")
+        .bind(s.cascade_id)
         .fetch_one(app.db())
         .await
         .unwrap();
@@ -539,7 +719,7 @@ async fn latest_wins_whole(pool: sqlx::PgPool) {
 /// with an earlier graded_at applies; another device's earlier grade is
 /// stale unless its seen_seq covers the current grade; a grade a year ahead
 /// is stored at now() + 5 minutes and loses to a real grade ten minutes
-/// later; a grade's `at` is stored as graded_at.
+/// later; a grade's `at` is stored as graded_at, to the second.
 #[sqlx::test]
 async fn grade_conflicts(pool: sqlx::PgPool) {
     let app = app(pool).await;
@@ -561,7 +741,7 @@ async fn grade_conflicts(pool: sqlx::PgPool) {
         .fetch_one(app.db())
         .await
         .unwrap();
-    assert!((stored - now).num_milliseconds().abs() < 2, "at is stored as graded_at");
+    assert_eq!(stored, acrodont::cards::to_second(now), "at is stored as graded_at, cut to the second");
     // Own regrade, earlier time: applies.
     let o = g(&mut a, 0, "missed", now - Duration::minutes(1));
     assert_eq!(result(&a.sync(vec![o]).await, 0)["status"], "applied");
@@ -665,9 +845,9 @@ async fn an_options_change_right_after_creation_from_a_slow_clock(pool: sqlx::Pg
     let r = d
         .client
         .post("/api/cascades", json!({
-            "id": id, "source_quiz_id": Uuid::new_v4(), "device_id": d.id, "at": at, "name": "A cascade",
+            "id": id, "source_quiz_id": Uuid::new_v4(), "device_id": d.id, "at": at, "name": format!("A cascade {}", Uuid::new_v4().simple()),
             "lexicon": "EN-FIX", "quiz_type": "anagram", "clear_threshold": 80, "segment_size": 0,
-            "progression": "ladder", "require_alphabetical": false, "answer_mode": "flashcard",
+            "progression": "ladder",
             "filters": { "op": "and", "children": [{ "type": "length", "negated": false, "min": 7, "max": 7 }] },
         }))
         .await;
@@ -681,8 +861,8 @@ async fn an_options_change_right_after_creation_from_a_slow_clock(pool: sqlx::Pg
 }
 
 /// "`set_cascade_options` may carry the clear threshold": 1–100, the cascade's
-/// alone (a quiz's options operation naming it is a 400), and read by every
-/// finish, so the pass in progress is judged by the new value.
+/// alone, and read by every finish, so the pass in progress is judged by the
+/// new value.
 #[sqlx::test]
 async fn the_clear_threshold_changes_for_the_pass_in_progress(pool: sqlx::PgPool) {
     let app = app(pool).await;
@@ -703,8 +883,8 @@ async fn the_clear_threshold_changes_for_the_pass_in_progress(pool: sqlx::PgPool
     for x in r.json()["results"].as_array().unwrap() {
         assert_eq!(x["reason"], "invalid", "{x}");
     }
-    // A quiz has no threshold of its own: the request is refused whole.
-    let o = d.op("set_quiz_options", json!({ "quiz_id": l2, "clear_threshold": 50 }));
+    // Alphabetical order is an answer setting, not an option: set_cascade_options never carries it.
+    let o = d.op("set_cascade_options", json!({ "cascade_id": s.cascade_id, "require_alphabetical": true }));
     let body = json!({ "device_id": d.id, "app_version": 1, "cursor": d.cursor, "question_rows_for": [], "ops": [o] });
     assert_eq!(d.raw_sync(body).await.status, StatusCode::BAD_REQUEST);
     // Level 2 half right, then the threshold lowered to 50 mid-pass: the finish clears it.
@@ -723,19 +903,231 @@ async fn the_clear_threshold_changes_for_the_pass_in_progress(pool: sqlx::PgPool
     assert_eq!((thr, seg), (50, 0), "the threshold alone changed");
 }
 
-/// "`reveal_correct`": a flag (anything else is invalid), set like any other
-/// preference, and stored.
+/// A cascade's settings (PLAN.md § Settings → Where a setting applies): a
+/// cascade made with no preset has none; `set_cascade_settings` changes any
+/// subset at a time, each stamped with the operation's `at`, null meaning the
+/// default; they pull back on the cascade's row.
 #[sqlx::test]
-async fn the_reveal_grade_preference(pool: sqlx::PgPool) {
+async fn a_cascades_settings_set_and_pull_back(pool: sqlx::PgPool) {
     let app = app(pool).await;
     let mut d = device(&app, "alice").await;
-    let o = d.op("set_preferences", json!({ "reveal_correct": "missed" }));
-    let r = d.sync(vec![o]).await;
-    assert_eq!(result(&r, 0)["reason"], "invalid");
-    let o = d.op("set_preferences", json!({ "reveal_correct": false }));
-    let r = d.sync(vec![o]).await;
-    assert_eq!(result(&r, 0)["status"], "applied");
-    let v: bool = sqlx::query_scalar("SELECT reveal_correct FROM user_preferences").fetch_one(app.db()).await.unwrap();
-    assert!(!v);
+    let s = cascade(&app, &mut d, Setup::new(5)).await;
+    let mut other = d.sibling(&app);
+    let (_, pages) = other.sync_all(vec![]).await;
+    assert_eq!(rows(&pages, "cascades")[0]["settings"], json!({}));
+    let t0 = Utc::now();
+    let o = d.op_at(
+        "set_cascade_settings",
+        json!({ "cascade_id": s.cascade_id, "settings": { "show_definitions": false, "show_hooks": false,
+                "leave_value_decimals": 3, "question_size_px": 48, "bindings": [{ "action": "previous" }] } }),
+        t0,
+    );
+    assert_eq!(result(&d.sync(vec![o]).await, 0)["status"], "applied");
+    // One setting alone leaves the others as they are; null is the default, a change like any other.
+    let o = d.op_at(
+        "set_cascade_settings",
+        json!({ "cascade_id": s.cascade_id, "settings": { "show_hooks": true, "show_definitions": null } }),
+        t0 + Duration::seconds(1),
+    );
+    assert_eq!(result(&d.sync(vec![o]).await, 0)["status"], "applied");
+    let (_, pages) = other.sync_all(vec![]).await;
+    let got = &rows(&pages, "cascades")[0]["settings"];
+    let values: Value = got.as_object().unwrap().iter().map(|(k, e)| (k.clone(), e["value"].clone())).collect();
+    assert_eq!(
+        values,
+        json!({ "show_hooks": true, "show_definitions": null, "leave_value_decimals": 3, "question_size_px": 48,
+                "bindings": [{ "action": "previous" }] })
+    );
+    let at = |k: &str| got[k]["at"].as_str().unwrap().parse::<chrono::DateTime<Utc>>().unwrap();
+    assert!(at("show_hooks") > at("question_size_px"), "each change keeps its own time");
+    // Out of range or the wrong type: invalid, and nothing changes.
+    let bad: Vec<Value> = [json!({ "leave_value_decimals": 4 }), json!({ "leave_value_decimals": "1" }), json!({ "show_hooks": "true" })]
+        .into_iter()
+        .map(|f| d.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": f })))
+        .collect();
+    let r = d.sync(bad).await;
+    for x in r.json()["results"].as_array().unwrap() {
+        assert_eq!(x["reason"], "invalid", "{x}");
+    }
+    let decimals: Value = sqlx::query_scalar::<_, String>("SELECT settings::text FROM cascades")
+        .fetch_one(app.db())
+        .await
+        .map(|t| serde_json::from_str::<Value>(&t).unwrap()["leave_value_decimals"]["value"].clone())
+        .unwrap();
+    assert_eq!(decimals, json!(3));
+    // A cascade in the Trash takes no settings change.
+    let t = d.op("trash_cascade", json!({ "cascade_id": s.cascade_id }));
+    assert_eq!(result(&d.sync(vec![t]).await, 0)["status"], "applied");
+    let o = d.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": { "show_hooks": false } }));
+    assert_eq!(result(&d.sync(vec![o]).await, 0)["reason"], "trashed");
 }
 
+/// Changes for all cascades on all devices (PLAN.md § Settings → Where a
+/// setting applies): a sync carries the ones made on the device, every
+/// response carries the account's, and per setting the later `at` wins,
+/// whichever device sent it and in whatever order.
+#[sqlx::test]
+async fn account_settings_merge_and_come_back(pool: sqlx::PgPool) {
+    let app = app(pool).await;
+    let mut d = device(&app, "alice").await;
+    let mut other = d.sibling(&app);
+    let body = |dev: &Device, shared: Value| {
+        json!({ "device_id": dev.id, "app_version": 1, "cursor": dev.cursor, "question_rows_for": [], "ops": [],
+                "settings": shared })
+    };
+    // Nothing shared yet: an empty object.
+    assert_eq!(d.sync(vec![]).await.json()["settings"], json!({}));
+    let r = d
+        .raw_sync(body(&d, json!({ "answer_size_px": { "value": 48, "at": "2026-11-11T10:00:00.000Z" },
+                                   "bindings": { "value": [{ "action": "show_next" }], "at": "2026-11-11T10:00:00Z" } })))
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    // The other device sees both; `at` comes back in one form.
+    let shared = other.sync(vec![]).await.json()["settings"].clone();
+    assert_eq!(shared["answer_size_px"], json!({ "value": 48, "at": "2026-11-11T10:00:00.000Z" }));
+    assert_eq!(shared["bindings"]["at"], json!("2026-11-11T10:00:00.000Z"));
+    // An older share of the same setting loses; a newer one wins; others are kept.
+    other.raw_sync(body(&other, json!({ "answer_size_px": { "value": 20, "at": "2026-11-11T09:00:00.000Z" } }))).await;
+    assert_eq!(d.sync(vec![]).await.json()["settings"]["answer_size_px"]["value"], json!(48));
+    other.raw_sync(body(&other, json!({ "answer_size_px": { "value": 30, "at": "2026-11-11T11:00:00.000Z" } }))).await;
+    let shared = d.sync(vec![]).await.json()["settings"].clone();
+    assert_eq!((&shared["answer_size_px"]["value"], &shared["bindings"]["value"][0]["action"]), (&json!(30), &json!("show_next")));
+    // A share stamped by a clock far ahead is kept as five minutes from now at
+    // most, so the next real share of that setting wins it back.
+    d.raw_sync(body(&d, json!({ "border_px": { "value": 9, "at": "2099-01-01T00:00:00.000Z" } }))).await;
+    let kept = other.sync(vec![]).await.json()["settings"]["border_px"].clone();
+    let at: chrono::DateTime<Utc> = kept["at"].as_str().unwrap().parse().unwrap();
+    assert_eq!(kept["value"], json!(9));
+    assert!(at <= Utc::now() + Duration::minutes(5), "clamped: {at}");
+    let soon = (Utc::now() + Duration::minutes(6)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    other.raw_sync(body(&other, json!({ "border_px": { "value": 2, "at": soon } }))).await;
+    assert_eq!(d.sync(vec![]).await.json()["settings"]["border_px"]["value"], json!(2));
+    // A malformed share is a 400, and changes nothing.
+    for bad in [
+        json!([]),
+        json!({ "Answer": { "value": 1, "at": "2026-11-11T12:00:00Z" } }),
+        json!({ "answer_size_px": { "value": 1 } }),
+        json!({ "answer_size_px": { "value": 1, "at": "yesterday" } }),
+        json!({ "answer_size_px": { "at": "2026-11-11T12:00:00Z" } }),
+    ] {
+        assert_eq!(d.raw_sync(body(&d, bad.clone())).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert_eq!(d.sync(vec![]).await.json()["settings"]["answer_size_px"]["value"], json!(30));
+    // A share that would take the account's settings past 16 KB changes
+    // nothing: each request may carry that much, and every response carries
+    // them all.
+    let big = |name: &str| json!({ name: { "value": "x".repeat(7_000), "at": "2026-11-11T12:00:00.000Z" } });
+    for name in ["note_a", "note_b", "note_c"] {
+        assert_eq!(d.raw_sync(body(&d, big(name))).await.status, StatusCode::OK);
+    }
+    let shared = d.sync(vec![]).await.json()["settings"].clone();
+    assert!(shared.get("note_b").is_some() && shared.get("note_c").is_none(), "the third did not fit");
+    assert_eq!(shared["answer_size_px"]["value"], json!(30));
+    // Another account sees none of it.
+    let mut bob = device(&app, "bob").await;
+    assert_eq!(bob.sync(vec![]).await.json()["settings"], json!({}));
+}
+
+/// The next data an event stream sends, as text, or None if it sends nothing in `wait`.
+async fn next_event(body: &mut axum::body::Body, wait: std::time::Duration) -> Option<String> {
+    use http_body_util::BodyExt;
+    let frame = tokio::time::timeout(wait, body.frame()).await.ok()??;
+    frame.ok()?.into_data().ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// Telling the other devices (PLAN.md § The sync cycle → Telling the other
+/// devices): a change one device syncs reaches the account's other devices'
+/// event streams at once, not the stream of the device that made it nor
+/// another account's; a sync that changes nothing tells no one; and the
+/// stream checks the session and the account the tab runs as.
+#[sqlx::test]
+async fn other_devices_hear_of_a_change_at_once(pool: sqlx::PgPool) {
+    let app = app(pool).await;
+    let mut d = device(&app, "alice").await;
+    let s = cascade(&app, &mut d, Setup::new(5)).await;
+    let other = d.sibling(&app);
+    let user = d.client.user_id.unwrap();
+    let path = |dev: Uuid| format!("/api/sync/events?user={user}&device={dev}");
+    let (status, mut theirs) = other.client.open_stream(&path(other.id)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, mut mine) = d.client.open_stream(&path(d.id)).await;
+    let mut bob = device(&app, "bob").await;
+    let bob_user = bob.client.user_id.unwrap();
+    let (_, mut bobs) = bob.client.open_stream(&format!("/api/sync/events?user={bob_user}&device={}", bob.id)).await;
+    let short = std::time::Duration::from_millis(700);
+
+    let o = d.op("set_cascade_settings", json!({ "cascade_id": s.cascade_id, "settings": { "show_hooks": false } }));
+    assert_eq!(result(&d.sync(vec![o]).await, 0)["status"], "applied");
+    let heard = next_event(&mut theirs, std::time::Duration::from_secs(5)).await.expect("the other device hears of it");
+    // With data: EventSource drops an event without any.
+    assert!(heard.contains("event: changed") && heard.contains("data: 1"), "{heard}");
+    assert_eq!(next_event(&mut mine, short).await, None, "not the device that made it");
+    assert_eq!(next_event(&mut bobs, short).await, None, "not another account");
+    // A sync that applies nothing tells no one.
+    d.sync(vec![]).await;
+    assert_eq!(next_event(&mut theirs, short).await, None);
+    // A change for all cascades on all devices is a change too.
+    let body = json!({ "device_id": d.id, "app_version": 1, "cursor": d.cursor, "question_rows_for": [], "ops": [],
+                       "settings": { "border_px": { "value": 4, "at": "2026-11-11T10:00:00Z" } } });
+    assert_eq!(d.raw_sync(body).await.status, StatusCode::OK);
+    assert!(next_event(&mut theirs, std::time::Duration::from_secs(5)).await.is_some());
+    bob.sync(vec![]).await;
+
+    // The account the tab runs as must be the session's, and there must be a session.
+    assert_eq!(d.client.open_stream(&format!("/api/sync/events?user={bob_user}")).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(d.client.open_stream("/api/sync/events").await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(app.client().open_stream(&path(d.id)).await.0, StatusCode::UNAUTHORIZED);
+}
+
+/// An account's event streams are limited, per instance: how many it holds
+/// open at once (`SYNC_STREAMS_PER_USER`) and how often it opens one
+/// (`SYNC_STREAM_RATE_PER_MINUTE`). Each stream holds a connection and a task
+/// for five minutes, and no other limit covers the route.
+#[sqlx::test]
+async fn an_account_s_event_streams_are_limited(pool: sqlx::PgPool) {
+    let app = TestApp::with(pool, &[("SYNC_STREAMS_PER_USER", "2"), ("SYNC_STREAM_RATE_PER_MINUTE", "5")]).await;
+    // Both accounts first: the opens below must fall well inside one minute.
+    let bob = device(&app, "bob").await;
+    let mut alice = device(&app, "alice").await;
+    let user = alice.client.user_id.unwrap();
+    let path = format!("/api/sync/events?user={user}&device={}", alice.id);
+    let (status, first) = alice.client.open_stream(&path).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _second) = alice.client.open_stream(&path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(app.state.changes.open_streams(user), 2);
+    // A third while two are open is refused, and takes no place.
+    assert_eq!(alice.client.open_stream(&path).await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(app.state.changes.open_streams(user), 2);
+    // Another account's streams are its own.
+    let bobs = format!("/api/sync/events?user={}&device={}", bob.client.user_id.unwrap(), bob.id);
+    let (status, _bobs) = bob.client.open_stream(&bobs).await;
+    assert_eq!(status, StatusCode::OK);
+    // A stream the client closed gives its place back.
+    drop(first);
+    for _ in 0..50 {
+        if app.state.changes.open_streams(user) < 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(app.state.changes.open_streams(user), 1);
+    let (status, _third) = alice.client.open_stream(&path).await;
+    assert_eq!(status, StatusCode::OK);
+    // Four opens so far, the refused one among them: the fifth is the last of
+    // this minute's, and is refused for the two that are open; the sixth is
+    // refused for the minute's rate with a place free.
+    assert_eq!(alice.client.open_stream(&path).await.0, StatusCode::TOO_MANY_REQUESTS);
+    drop(_second);
+    for _ in 0..50 {
+        if app.state.changes.open_streams(user) < 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(app.state.changes.open_streams(user), 1);
+    assert_eq!(alice.client.open_stream(&path).await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(app.state.changes.open_streams(user), 1, "an open refused for its rate takes no place");
+    // The sync itself is not limited by either.
+    assert_eq!(alice.raw_sync(json!({ "device_id": alice.id, "app_version": 1, "cursor": null, "question_rows_for": [], "ops": [] })).await.status, StatusCode::OK);
+}

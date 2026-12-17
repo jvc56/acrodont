@@ -33,6 +33,7 @@ export type ConditionType =
 	| 'num_anagrams'
 	| 'front_inner_hook'
 	| 'back_inner_hook'
+	| 'root_word'
 	| 'leave_value';
 
 export type ParamKind =
@@ -103,6 +104,8 @@ export const FILTERS: FilterDef[] = [
 	{ type: 'num_anagrams', label: 'Number of Anagrams', fields: ['min', 'max'], kind: 'range', negatable: false, limit: false, appliesTo: ALL, floor: 0, ceiling: 'num_anagrams' },
 	{ type: 'front_inner_hook', label: 'Front Inner Hook', fields: [], kind: 'none', negatable: true, limit: false, appliesTo: WORDS },
 	{ type: 'back_inner_hook', label: 'Back Inner Hook', fields: [], kind: 'none', negatable: true, limit: false, appliesTo: WORDS },
+	{ type: 'root_word', label: 'Root Word', fields: [], kind: 'none', negatable: true, limit: false, appliesTo: WORDS,
+		help: 'The word has a definition of its own, rather than being a form of another word: EAT, EATER and BIZARRE are roots; EATS and MICE are not. Not finds the inflected forms. Read from the definitions, where a form names its root in capitals (EATS: “EAT, to consume food”); a lexicon whose definitions don’t do that has every word a root.' },
 	{ type: 'leave_value', label: 'Leave Value', fields: ['min', 'max'], kind: 'leave_value', negatable: false, limit: false, appliesTo: ['leave_value'] }
 ];
 
@@ -137,6 +140,9 @@ export interface LexiconInfo {
 	max_order_rank: number;
 	max_leave_num_anagrams: number | null;
 	max_leave_order_rank: number | null;
+	/** The revisions of the words the server searches; Search rebuilds its copy when they move. */
+	definitions_revision?: number;
+	playability_revision?: number;
 }
 
 export interface CeilingContext {
@@ -168,10 +174,17 @@ export function ceilingOf(def: FilterDef, ctx: CeilingContext): number | null {
 	}
 }
 
-/** A new integer range row starts at its floor and its ceiling. */
-export function defaultRange(def: FilterDef, ctx: CeilingContext | null): { min: number; max: number } {
+/**
+ * A new integer range row starts at its floor and its ceiling. Before the
+ * lexicon's figures have arrived (`ctx` null: the builder's first row is made
+ * then), a ceiling that needs none of them is already known from the quiz
+ * type, so Length opens at 1 to 15 and not at 1 to 1.
+ */
+export function defaultRange(def: FilterDef, ctx: CeilingContext | null, quizType?: QuizType): { min: number; max: number } {
 	const floor = def.floor ?? 0;
-	return { min: floor, max: (ctx && ceilingOf(def, ctx)) ?? floor };
+	if (ctx) return { min: floor, max: ceilingOf(def, ctx) ?? floor };
+	const known = def.ceiling === 'tiles' ? (quizType === 'leave_value' ? 6 : 15) : def.ceiling === 'percent' ? 100 : null;
+	return { min: floor, max: known ?? floor };
 }
 
 /**
@@ -349,4 +362,23 @@ export function cutName(name: string): string {
 export function summaryName(lexicon: string, tree: WireGroup): string {
 	const body = tree.children.length ? describeGroup(tree, true) : '';
 	return cutName(body ? `${lexicon} · ${body}` : lexicon);
+}
+
+/** The longest a cascade's name may be, in characters. */
+export const NAME_MAX = 200;
+
+/**
+ * `name`, or with the next free number after it when the account already has
+ * a cascade of that name ("Sevens" → "Sevens (2)" → "Sevens (3)"): an
+ * account's cascades each have their own name, the Trash included. A name at
+ * the limit is cut to make room for its number.
+ */
+export function freeName(name: string, taken: ReadonlySet<string>): string {
+	if (!taken.has(name)) return name;
+	const chars = [...name];
+	for (let n = 2; ; n++) {
+		const suffix = ` (${n})`;
+		const candidate = chars.slice(0, NAME_MAX - suffix.length).join('') + suffix;
+		if (!taken.has(candidate)) return candidate;
+	}
 }
