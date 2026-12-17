@@ -56,8 +56,13 @@
 	} = $props();
 	/** A text style whose size follows the player's fit factor. */
 	const fitted = (style: string) => style.replace(/font-size: ([\d.]+)px;/, 'font-size: calc($1px * var(--fit, 1));');
-	/** Hooks, front | word | back: equal side columns put the words in one straight column, centred. */
-	const columns = 'grid-template-columns: 1fr auto 1fr;';
+	/**
+	 * Hooks, front | word | back. The side columns are always equally wide, never
+	 * sized by their hooks (`minmax(0, 1fr)`), so the words sit in one straight
+	 * column centred under the question whatever their hooks; hooks too long for
+	 * their side wrap inside it.
+	 */
+	const columns = 'grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);';
 	let definitionStyle = $derived(
 		fitted(textStyle(definition.font, definition.size, definition.spacing)).replace('line-height: 1.2;', 'line-height: 1.4;')
 	);
@@ -72,7 +77,7 @@
 
 {#snippet hooked(w: Word, hooks: boolean, missing = false)}
 	<!-- Front hooks right-aligned, the word with its inner-hook dots, back hooks left-aligned. -->
-	<span class="justify-self-end text-[0.75em] font-normal text-muted-foreground">
+	<span class="min-w-0 justify-self-end text-right text-[0.75em] font-normal break-all text-muted-foreground" data-hooks="front">
 		{#if hooks && w.front_hooks}<TileText text={w.front_hooks} lower />{/if}
 	</span>
 	<span data-answer class="justify-self-start font-semibold whitespace-nowrap" class:text-destructive={missing}>
@@ -81,7 +86,7 @@
 			aria-hidden={!(hooks && w.back_inner)}>·</span
 		>
 	</span>
-	<span class="justify-self-start text-[0.75em] font-normal text-muted-foreground">
+	<span class="min-w-0 justify-self-start text-[0.75em] font-normal break-all text-muted-foreground" data-hooks="back">
 		{#if hooks && w.back_hooks}<TileText text={w.back_hooks} lower />{/if}
 	</span>
 {/snippet}

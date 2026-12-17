@@ -1,4 +1,4 @@
-import { test, expect, chromium, type Page } from '@playwright/test';
+import { test, expect, chromium, devices, type Page } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -51,6 +51,45 @@ test('hooks read Zyzzyva-style in lower case, and a Catalan multi-character hook
 	await expect(a).toBeVisible({ timeout: 30_000 });
 	await expect(page.getByRole('listitem').filter({ hasText: /ny/ })).toHaveCount(0);
 });
+
+// The words sit right under the question whatever their hooks, so where a word
+// lands never hints at its hooks: AT has seven front hooks and one back hook,
+// which on a narrow phone used to push it off-centre (PLAN.md § Answers).
+for (const [name, ctxOpts] of [
+	['phone', { ...devices['Pixel 5'], viewport: { width: 320, height: 640 } }],
+	['desktop', { viewport: { width: 1280, height: 800 } }]
+] as const) {
+	test(`the question and its words stay centred whatever the hooks, ${name}`, async ({ browser, baseURL }) => {
+		const setup = await browser.newContext({ baseURL });
+		const sp = await setup.newPage();
+		const { username } = await newUser(sp, `centre${name[0]}`);
+		const player = await apiCascade(sp, { name: 'At', filters: { op: 'and', children: [{ type: 'anagram_match', negated: false, pattern: 'A T' }] } });
+		await setup.close();
+		const ctx = await browser.newContext({ ...ctxOpts, baseURL });
+		const page = await ctx.newPage();
+		await login(page, username);
+		await page.goto(player);
+		const question = page.locator('[data-question]');
+		await expect(question).toHaveText('AT', { timeout: 30_000 });
+		const mid = async (sel: string) => {
+			const b = (await page.locator(sel).first().boundingBox())!;
+			return b.x + b.width / 2;
+		};
+		const area = await mid('[data-fit-area]');
+		expect(Math.abs((await mid('[data-question]')) - area)).toBeLessThanOrEqual(1);
+		if (name === 'phone') await page.locator('[data-fit-area]').tap({ position: { x: 10, y: 10 } });
+		else await press(page, 'Space');
+		const li = page.getByRole('listitem').filter({ hasText: /AT/ }).first();
+		await expect(li).toContainText('enopqrv', { timeout: 30_000 });
+		expect(Math.abs((await mid('[data-question]')) - area)).toBeLessThanOrEqual(1);
+		// The word itself, its inner-hook dots included, under the question's centre.
+		expect(Math.abs((await mid('[data-answer]')) - area)).toBeLessThanOrEqual(1);
+		// Nothing is pushed past the quiz area's edge.
+		const overflow = await page.locator('[data-fit-area]').evaluate((e) => e.scrollWidth - e.clientWidth);
+		expect(overflow).toBeLessThanOrEqual(0);
+		await ctx.close();
+	});
+}
 
 test('a cascade trashed offline is listed in the Trash with "deleted forever 30 days after this syncs"', async ({ page, context }) => {
 	await newUser(page, 'trashoff');

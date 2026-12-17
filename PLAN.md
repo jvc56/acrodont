@@ -834,7 +834,11 @@ quizzes work by default (**flashcard mode**). The answer that Show / Next reveal
   them. The words sit in **one straight column**: each line is a row of three
   columns — front hooks, right-aligned; the word; back hooks, left-aligned —
   with the two hook columns equally wide, so every word starts at the same
-  place and the column is centred.
+  place and the column is centred. The hook columns are as wide as each other
+  whatever their hooks, never sized by them: the words sit right under the
+  question, which is always centred, so where a word lands never hints at its
+  hooks, and hooks too long for their side (a phone, a word like `IT`) wrap
+  inside it.
   - With *show hooks* on (the default), each word is written Zyzzyva-style with its front
     hooks to the left and back hooks to the right, e.g. `bcfm ·AA· hls`, and
     its **inner hooks** as a dot before the word (the word less its first tile
