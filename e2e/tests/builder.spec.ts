@@ -1,6 +1,26 @@
 import { test, expect } from '@playwright/test';
 import { newUser, openPlayerSettings, press } from './support';
 
+// Enter in a filter's field searches and selects the field's text, so the
+// next search is typed straight over it (PLAN.md § Creating a cascade, step 8).
+test('Enter in a filter field searches and selects its text', async ({ page }) => {
+	await newUser(page, 'enter');
+	await page.goto('/cascades/new');
+	await page.getByLabel('Lexicon').selectOption('EN-FIX');
+	await page.getByLabel('Filter type').first().selectOption('pattern_match');
+	const pattern = page.getByLabel('Pattern');
+	await pattern.fill('.......');
+	await pattern.press('Enter');
+	await expect(page.getByText('18 questions')).toBeVisible({ timeout: 15_000 });
+	await expect(pattern).toBeFocused();
+	expect(
+		await pattern.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd, el.value.length])
+	).toEqual([0, 7, 7]);
+	// Typing replaces the selected search.
+	await page.keyboard.type('A..');
+	await expect(pattern).toHaveValue('A..');
+});
+
 // A smoke run of the builder against the seeded fixture catalog (PLAN.md §
 // Creating a cascade): preview as filters change, then Create Cascade.
 test('the builder previews and creates a cascade', async ({ page }) => {

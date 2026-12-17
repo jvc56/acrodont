@@ -482,18 +482,30 @@ async function rebaseCascadeIn(tx: RwTx, st: PullState, C: string, work: Cascade
 	// On the fast path nothing was replayed: what an earlier replay held back is
 	// still held while any operation of the cascade waits.
 	await setHeld(tx, C, gone ? null : replayed ? awaited : pendingHere ? undefined : null);
-	const say = await noticeContext(tx, C, gone);
+	const say = await noticeContext(tx, C, gone, settled);
 	await tx.done;
 	out.notices.push(...noticesFor(C, settled, say));
 }
 
 /** What the notices ask of the base once a cascade's rows are settled. */
-async function noticeContext(tx: RwTx, C: string, gone: boolean) {
+async function noticeContext(tx: RwTx, C: string, gone: boolean, settled: Settled[]) {
 	const serverQuizzes = new Map<string, QuizRow>();
 	for (const q of await tx.objectStore('quizzes').index('cascade_id').getAll(C)) serverQuizzes.set(q.id, q);
+	// A level deleted rather than finished: in the Trash with no attempt row for
+	// its attempt. Asked only of the quizzes a `not_active` named, since one
+	// segmented attempt can leave tens of thousands of cleared quizzes.
+	const deleted = new Set<string>();
+	for (const s of settled) {
+		const id = s.entry.op.quiz_id as string | undefined;
+		const q = id === undefined || s.reason !== 'not_active' ? undefined : serverQuizzes.get(id);
+		if (q && q.status === 'cleared' && !deleted.has(q.id) && !(await tx.objectStore('quiz_attempts').getKey([q.id, q.attempt]))) {
+			deleted.add(q.id);
+		}
+	}
 	return {
 		cascadeGone: gone,
 		quizExists: (id: string) => serverQuizzes.has(id),
+		deleted: (id: string) => deleted.has(id),
 		passedRun: (e: OutboxEntry) => {
 			const q = serverQuizzes.get(e.op.quiz_id as string);
 			return !!q && q.attempt === (e.op.attempt as number) && q.cursor >= (e.op.segment_end as number);
@@ -605,7 +617,7 @@ export async function replayHeld(db: UserDb, C: string, ctx: RebaseCtx, out: Reb
 		const settled: Settled[] = [];
 		await clearOverlay(tx, C);
 		await setHeld(tx, C, await replay(tx, entries, ctx, settled));
-		const say = await noticeContext(tx, C, !(await tx.objectStore('cascades').getKey(C)));
+		const say = await noticeContext(tx, C, !(await tx.objectStore('cascades').getKey(C)), settled);
 		await tx.done;
 		out.notices.push(...noticesFor(C, settled, say));
 		out.changed.add(C);

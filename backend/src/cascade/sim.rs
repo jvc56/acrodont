@@ -52,6 +52,7 @@ pub enum Op {
     Finish { quiz: Uuid, attempt: u32, attempt_seed: u64, shuffle_seed: u64, new_quiz_id: Uuid },
     FinishSegment { quiz: Uuid, attempt: u32, attempt_seed: u64, segment_end: u32, shuffle_seed: u64, new_quiz_id: Uuid },
     RestoreQuiz { quiz: Uuid, shuffle_seed: u64 },
+    TrashQuiz { quiz: Uuid },
     TrashCascade,
     RestoreCascade,
     PurgeQuiz { quiz: Uuid },
@@ -296,6 +297,17 @@ impl SimCascade {
                     ..Default::default()
                 })
             }
+            Op::TrashQuiz { quiz } => {
+                let qs = self.quiz(*quiz)?.state.clone();
+                rules::trash_quiz(&mut self.state, &qs)?;
+                for o in self.quizzes.values_mut() {
+                    if o.state.active && o.state.level > qs.level {
+                        o.state.level -= 1;
+                    }
+                }
+                self.quizzes.get_mut(quiz).unwrap().state.active = false;
+                Ok(Applied::default())
+            }
             Op::TrashCascade => {
                 if self.purged {
                     return Err(Reason::NotFound);
@@ -326,6 +338,11 @@ impl SimCascade {
                 }
                 self.quizzes.remove(quiz);
                 self.purged_quizzes.insert(*quiz);
+                // A purged deleted level's child forgets it, as the server's
+                // ON DELETE SET NULL does.
+                for o in self.quizzes.values_mut().filter(|o| o.origin_quiz_id == Some(*quiz)) {
+                    o.origin_quiz_id = None;
+                }
                 Ok(Applied::default())
             }
             Op::PurgeCascade => {

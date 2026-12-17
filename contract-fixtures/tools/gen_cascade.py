@@ -240,6 +240,43 @@ def scenarios():
     v.op({"type": "trash_cascade"}, expect="not_found")
     out.append(v)
 
+    # -- Deleting a level ----------------------------------------------------------
+    v = Vector("deleting a level: the deepest, a middle one, never the Source quiz", [TRASH, "deleting a level"])
+    v.play(v.source, "CCCCCCMMMM")  # four misses down
+    l2, _ = v.finish(v.source)
+    v.play(l2, "CCMM")  # 50%: two down
+    l3, _ = v.finish(l2)
+    v.play(l3, "CM")  # 50%: one down
+    l4, _ = v.finish(l3)
+    v.op({"type": "trash_quiz", "quiz": v.source}, expect="invalid")  # the Source quiz
+    v.op({"type": "trash_quiz", "quiz": l3})  # a middle level: Level 4 moves up to 3
+    v.op({"type": "trash_quiz", "quiz": l3}, expect="not_active")
+    q = v.quiz(l3)
+    v.op({"type": "grade", "quiz": l3, "attempt": q.attempt, "attempt_seed": str(q.seed),
+          "question_idx": q.idx[0], "grade": "correct"}, expect="not_active")
+    v.play(l4, "C")
+    v.finish(l4)  # cleared from Level 3: back to Level 2
+    v.op({"type": "trash_quiz", "quiz": l2})  # the deepest: the Source quiz is the deepest again
+    v.op({"type": "restore_quiz", "quiz": l3, "shuffle_seed": v.next_seed()})  # back as the new deepest
+    v.op({"type": "trash_quiz", "quiz": l3})  # deleted again, a restored quiz like any other
+    v.op({"type": "restore_quiz", "quiz": l2, "shuffle_seed": v.next_seed()})
+    v.op({"type": "trash_cascade"})
+    v.op({"type": "trash_quiz", "quiz": l2}, expect="trashed")
+    v.op({"type": "restore_cascade"})
+    v.op({"type": "trash_quiz", "quiz": uid(999)}, expect="not_found")
+    v.op({"type": "purge_quiz", "quiz": l3})  # a deleted level purges like a cleared one
+    out.append(v)
+
+    v = Vector("deleting a run's drill level", [TRASH, SEG, "deleting a level"], count=12, opts=(5, "ladder"))
+    v.play(v.source, "CCMCM")
+    chain, _ = v.finish_segment(v.source, 5)  # the run's misses one level down
+    v.op({"type": "trash_quiz", "quiz": chain})  # the Source quiz goes on with run 2
+    v.play(v.source, "CCCCC")
+    v.finish_segment(v.source, 10)
+    v.play(v.source, "CC")
+    v.finish(v.source)  # its own grades stand: run 1's two misses still go down at the finish
+    out.append(v)
+
     # -- Segments --------------------------------------------------------------------
     v = Vector("segments: boundaries, continued and drilled runs", [SEG], count=22, opts=(5, "ladder"))
     v.play(v.source, "CCCCC")  # a run with no misses creates nothing

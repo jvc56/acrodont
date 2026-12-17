@@ -105,6 +105,34 @@ describe('the Cascades and Trash pages', () => {
 		expect(cascadeEntry.purgesAt).not.toBeNull();
 	});
 
+	it('a deleted level reads "deleted" in the Trash, a cleared one its score', async () => {
+		const server = new FakeServer();
+		server.create({ id: C, source_id: Q, count: 4 });
+		const { db, engine } = await device(server, () => new Date());
+		const tx = db.transaction(['meta'], 'readwrite');
+		await recordOpen(tx as unknown as RwTx, C, new Date().toISOString());
+		await tx.done;
+		await engine.sync();
+		const fin = async (quizId: string, marks: string, seed: string) => {
+			const q = await grade(db, quizId, marks);
+			const next = crypto.randomUUID();
+			await applyLocally(db, { type: 'finish', quiz_id: quizId, attempt: q.attempt, attempt_seed: q.shuffle_seed, shuffle_seed: seed, new_quiz_id: next });
+			return next;
+		};
+		const l2 = await fin(Q, 'CCMM', '3'); // two down
+		const l3 = await fin(l2, 'CM', '4'); // one down
+		await fin(l3, 'M', '5'); // nothing correct: reshuffled, an attempt row it did not finish on
+		await applyLocally(db, { type: 'trash_quiz', quiz_id: l3 });
+		await fin(l2, 'CC', '6'); // cleared
+		await engine.sync();
+		const [g] = await trashGroups(db);
+		const byId = new Map(g.entries.map((e) => [e.id, e]));
+		// (The fake server records its attempt rows' counts as 0, so only that there is a score.)
+		expect(byId.get(l2)!.outcome).toBe('cleared');
+		expect(byId.get(l2)!.score).not.toBeNull();
+		expect(byId.get(l3)).toMatchObject({ score: null, outcome: 'deleted' });
+	});
+
 	it('refuses on the device a segment size above the cap /api/auth/me reported', async () => {
 		const server = new FakeServer();
 		server.create({ id: C, source_id: Q, count: 4 });

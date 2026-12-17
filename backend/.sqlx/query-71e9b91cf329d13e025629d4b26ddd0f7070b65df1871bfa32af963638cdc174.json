@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE quizzes SET level = level + $3, updated_seq = $4\n         WHERE cascade_id = $1 AND status = 'active' AND level > $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "71e9b91cf329d13e025629d4b26ddd0f7070b65df1871bfa32af963638cdc174"
+}

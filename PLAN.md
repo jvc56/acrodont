@@ -439,6 +439,8 @@ Moving on from the last question of a run that is not the last run:
   being purged at once for time that passed while the cascade was trashed.
   Purging a cascade purges every quiz in it. Users can also purge from the
   Trash immediately with **Delete forever**.
+- **Deleting a level** moves it to the Trash and the levels below it up one;
+  see [Deleting a level](#deleting-a-level).
 - **Name**, at the top of a cascade's **Settings**, renames it. It is the one
   change that needs a connection: the server checks the new name against the
   account's other cascades, the Trash included, at once
@@ -477,6 +479,26 @@ Moving on from the last question of a run that is not the last run:
 - **Exporting** works on anything in the Trash that has not been purged, so a
   cleared quiz can still be downloaded as a word list (see
   [Exporting words](#exporting-words)).
+
+#### Deleting a level
+
+**Delete…** beside a level in the level list of a cascade's **Settings**,
+after a confirmation, moves that level's quiz to the Trash as a finished quiz
+goes, at the level it held, with its grades, and every level below it moves up
+one, so the levels never leave a gap; the cascade's depth drops by one. Any
+level can be deleted but Level 1, the Source quiz, which never goes to the
+Trash. Deleting the level being studied makes the level above it the deepest,
+where the player goes on. A deleted drill of a segment's misses (a segment
+chain) takes those misses with it: the level above has already moved past that
+segment, and its own grades stand. The Trash lists a deleted level as
+**deleted**, with no score, since it finished no attempt; it holds storage as
+any finished quiz there does, **Restore** brings it back like one, as the new
+deepest level, and it is deleted forever on the same clock. Once it is purged,
+the level that descended from it no longer names it as its origin
+(`origin_quiz_id` goes to null, as the foreign key sets it). It is the
+`trash_quiz` operation ([Operations](#operations)), applied on the device at
+once, offline too, like every other; the shared rule vectors cover it
+([Contract fixtures](#contract-fixtures)).
 
 ### Storage limit
 
@@ -1084,6 +1106,11 @@ because searching runs on the server.
    server is busy" until it goes through: the device-minted ids make the repeat
    safe, and without it a minute of previewing could refuse the create that
    follows it. **Duplicate** and **Save Search…** do the same.
+
+   **Enter** in a filter's field searches at once, without the debounce (still
+   within the interval and the reserve), and selects the field's text, as
+   Zyzzyva's Search does, so the next search is typed straight over it. In a word
+   list, Enter is a new line.
 8. **Create Cascade**: runs the search, shuffles the questions into the Source
    quiz, saves the cascade, starts downloading it for offline use, and goes
    straight to the first card. Under the preview count the builder shows what
@@ -1136,7 +1163,7 @@ device is online), never an empty list. With no cascades the list says "No
 cascades yet. Make one." (or, with no lexicon on the server, says so), and
 the Trash follows as usual. Selecting a cascade opens the player at its deepest
 level, whose **Settings** dialog holds the rest: the ladder with **Export…** per
-level, the cascade's [settings](#settings), **Duplicate** and
+level and **Delete…** on every level but Level 1 ([Deleting a level](#deleting-a-level)), the cascade's [settings](#settings), **Duplicate** and
 **Move to Trash**. The header shows the account's
 [storage](#storage-limit) against its limit, `4.3 MB of 10 MB used`, with a
 meter (`data-storage` is `ok`, `almost` from 90%, or `over`). From 90% it adds
@@ -1164,8 +1191,10 @@ refreshes the cascades above. `/trash` has no page of its own: it redirects to
 `/#trash`, so an old link lands on the Cascades page scrolled to the
 Trash. With nothing in it, the section says "The Trash is empty."
 
-The Trash lists finished quizzes and trashed cascades, grouped by cascade. Each
-entry shows its final score, whether it cleared or was replaced, and when it will
+The Trash lists finished quizzes, deleted levels and trashed cascades, grouped
+by cascade. Each entry shows its final score and whether it cleared or was
+replaced (a [deleted level](#deleting-a-level) reads **deleted**, with no score:
+its last attempt row, if any, is not one it finished on), and when it will
 be **deleted forever** (`cleared_at` or `trashed_at` plus the retention period
 from the `meta` store). The Trash never says "purge", which is only the
 operations' and the purge task's name. A quiz this device cleared offline has no server `cleared_at`
@@ -1274,7 +1303,8 @@ as the term of the data model and the API.
   - **This Cascade** (the cascade's name and rules, the same on every device;
     a rule's change can be applied to every cascade), in order: the name; the
     ladder as a table whose columns line up — level, questions, pass, last
-    pass's score, status — with each level's Export…; the clear threshold (a
+    pass's score, status — with each level's Export… and, but on Level 1,
+    Delete… ([Deleting a level](#deleting-a-level)); the clear threshold (a
     number, taking effect when the field is left, for the pass in progress
     too); then, directly, the [quiz options](#quiz-options), Study in
     segments, Segment size and "When a quiz is finished below the clear
@@ -1325,24 +1355,7 @@ as the term of the data model and the API.
     segment's number as [Segments](#segments) numbers runs, the card shown out
     of the segment's questions with the share of them graded, and the grades
     within the segment with the share correct. The figures of the two rows
-    sit in the same columns, so they read against each other. **On a phone**
-    (narrower than 640 px) each row is one line, shorter:
-
-    ```
-    Level 2/3     9 / 27   5 ✓ 3 ✗ (62%)
-    Segment 2/6   4 / 5    2 ✓ 1 ✗ (66%)
-    ```
-
-    the name says `2/3` for `2 of 3`; the pass is shown only from pass 2 on,
-    beside the name (`Segment 2/6 · Pass 2`); the share graded is left out, as
-    the progress line above the bar shows it; and the share correct is whole,
-    rounded down from the counts, so it never reads as the threshold while
-    it is still below it (79.6% at 80 is a red `79%`). Where the rows are
-    wider than the bar, as six-digit counts are on a 360px screen, each name
-    takes a line of its own with the figures under it, and where even those
-    are too wide each figure takes a line, instead of running off the screen:
-    the choice is the rows' own width, measured as they change. Without
-    segments the Level row reads the same, wrapping where it must.
+    sit in the same columns, so they read against each other.
     The segment's percentage has no colour: a segment has no threshold, and
     whatever it misses is drilled.
   - **A drill is its segment's next pass, not a level the bar speaks of.**
@@ -1359,11 +1372,40 @@ as the term of the data model and the API.
   - Both rows are worked out on the device, from the question rows and quiz
     rows it already holds (`lib/player/segment.ts`); nothing is stored for
     them.
+  - **On a phone** (narrower than 640 px) the bar is one line, 48 px tall,
+    for the quiz being played: the Level row's figures, or in a segment the
+    Segment row's, then the sync status's dot and ⌃:
+
+    ```
+    Level 2/3 · 37 / 250 · 30 ✓ 7 ✗ 81%
+    Segment 8/50 · 4 / 5 · 3 ✓ 1 ✗ 75%
+    Segment 8/50 · Pass 2 · 2 / 3 · 1 ✓ 0 ✗
+    ```
+
+    The name says `2/3` for `2 of 3`; the pass is shown only from pass 2 on,
+    beside the name, so a drill reads as the segment's second pass; the share
+    graded is left out, as the progress line above the bar shows it (the
+    level's, in a segment too); and the share correct is whole, rounded down
+    from the counts, so it never reads as the threshold while it is still
+    below it (79.6% at 80 is a red `79%`). In typed mode the found count, when
+    shown, takes the score's place. Two rows of figures took two or three
+    lines of a phone's height, and the numbers that matter while playing are
+    the ones of the quiz being played; the rest are a tap away. A tap on the
+    line opens the **quiz status** sheet from the bottom of the screen: the
+    level's name ("Level 2 of 3"), then its Pass, Card ("40 of 250 · 16.00%
+    graded"), Score ("33 ✓ 7 ✗ · 82.50%", the share coloured as on the
+    desktop) and Clears at; in a segment, under it, the segment's ("Segment 8
+    of 50", "· drilling its misses" from pass 2 on) Pass, Card and Score; the
+    found count; the sync status in words; **Numbers on the bar**, which is
+    the hide setting below; and **Level list**, which opens Settings at the
+    level list. ⌄, Escape or a tap above the sheet closes it; while it is
+    open the quiz's keys do nothing.
   The clear threshold, which rarely changes, is not on the bar: it is in
   Settings (where it is changed) and in the score's tooltip. An icon at the bar's left end hides it,
   and the same icon brings it back: hidden, the bar keeps its place with only
   that icon, so the quiz area and its grade border look
-  the same either way. Hiding the bar quiets the sync status too.
+  the same either way. On a phone the sheet's Numbers on the bar does the
+  same, and the hidden line keeps only its ⌃. Hiding the bar quiets the sync status too.
 - **The sync status** sits at the very bottom right: the right end of the
   status bar, shown or hidden. On a phone "Synced", "Syncing…" and "Waiting to
   sync" are the dot alone (green when synced, grey otherwise), as in the
@@ -1517,21 +1559,18 @@ quizzes work by default (**flashcard mode**). The answer that Show / Next reveal
   columns — the word's probability order, right-aligned; front hooks,
   right-aligned; the word, with its inner-hook dots; back hooks, left-aligned;
   the definition, left-aligned. Each hook column is as wide as its own widest
-  hooks and no wider, the same for every row. What is left of the word and
-  what is right of it share the page's width equally, so every word starts at
-  the same place and the column is in the middle of the page whatever the
-  others hold; the answer is as wide as the quiz area.
-  - **Hooks too wide for their half** (on a phone, a word like ARE, with 15
-    front hooks and 6 back) are never cut off by the screen's edge or drawn
-    over the word. First the word **steps aside**: that side is as wide as its
-    hooks, and the other takes what is left. Where the rows would then have to
-    shrink below 95% to fit across, they keep their size and the hooks
-    **wrap** instead, between any two letters in lines of even length, each
-    side as wide as its hooks when there is room and taking what the other
-    side leaves when there is not. So EDUCTION's `drs` moves the word a few
-    pixels aside on a 360 px phone, while ARE keeps its size with its front
-    hooks on three lines. The [fit](#controls) decides which, as it fits the
-    answer (`data-hooks-wrap` on the rows).
+  hooks where its side has the room, the same for every row. What is left of
+  the word and what is right of it **always** share the page's width equally,
+  so every word starts at the same place and the column is in the middle of the
+  page whatever the others hold; the answer is as wide as the quiz area.
+  - **The word never moves for its hooks.** Where a word sits would otherwise
+    hint at its hooks before they are read (and, for a Definition card's word in
+    the question, before they are shown), so the two sides are equal whatever
+    the hooks. **Hooks too wide for their half** (on a phone, a word like ARE,
+    with 15 front hooks and 6 back) are never cut off by the screen's edge,
+    drawn over the word, or shrunk: they **wrap** inside their half, between
+    any two letters in lines of even length. So on a 360 px phone ARE keeps its
+    size, in the middle, with its front hooks on three lines beside it.
   - **The probability order** is the word's rank by
     [probability](#probability-and-probability-order) among the lexicon's
     words of its length (1 is the likeliest). The column is empty unless the
@@ -1575,12 +1614,13 @@ quizzes work by default (**flashcard mode**). The answer that Show / Next reveal
   once, with its hooks, in the question** (`hooks_on_question`, off by
   default), the word is not written again: once the answer is shown, the
   question itself (which is the word) gains its front and back hooks either
-  side and its inner-hook dots, whose places it keeps before the reveal so the
-  word never moves, and the answer is the definition alone, centred, as wide
-  as the *Definition width* allows. The question's hooks follow the answer's
-  rules: in the word's colour, 0.25 rem from the word, stepping aside, then
-  wrapping, with a fit of the question's own (`--question-fit`) for a word too
-  wide even so.
+  side and its inner-hook dots, and the answer is the definition alone,
+  centred, as wide as the *Definition width* allows. The question's hooks
+  follow the answer's rules: in the word's colour, 0.25 rem from the word, its
+  two sides always equally wide, so the word is centred before the reveal and
+  after, whatever hooks it is about to show, and never moves; hooks too wide
+  for their half wrap in it, with a fit of the question's own
+  (`--question-fit`) for a word too wide even so.
 - **Leave Value**: the value rounded to the cascade's decimal places (half away
   from zero), e.g. `34.1` or `-8.4`: a negative value has its `-`, and a
   positive one no `+`. A value that rounds to zero is
@@ -1735,7 +1775,7 @@ with **Reset controls to defaults**.
   Only the answer's own overflow counts: a question too wide for the screen
   never shrinks the answer. The question keeps its size, but for a Definition
   card's word with its hooks, which is fitted across on its own.
-  Long hooks move the word aside or wrap first ([Answers](#answers)), so they
+  Long hooks wrap in their half of the row ([Answers](#answers)), so they
   never shrink a whole answer. The
   scale stops at 30%; an answer too long even then overflows the panel, shows a
   scrollbar, and scrolls with it or with any arrow or Page key that is not
@@ -1781,7 +1821,8 @@ pass, the card out of the level, the score, the run and the found count,
 wrapping to a second line rather than leave anything out (the second line
 starts under the first item, so nothing sits under the hide icon), with the
 sync status at its right end and the same icon to hide it. On a phone it is
-the shorter one line a row the Segment row describes, and the sync status its dot. **☰** in the quiz
+one line for the quiz being played, which opens the quiz status sheet
+([Desktop layout](#desktop-layout)), and the sync status its dot. **☰** in the quiz
 area's top-left corner opens the player's menu as a sheet (Acrodont, Admin,
 Account, Settings). The quiz area is divided into three tap zones, one per
 action, laid out by a device setting, **Tap zones on a phone**:
@@ -1801,7 +1842,7 @@ three buttons. Nothing marks the columns' edges: the labels are enough.
 │                             │
 │ ↶Previous ✓⇄✗Toggle  Show ▸ │
 ├─────────────────────────────┤
-│ ▣ Level 2/3  37 / 250  30 ✓ 7 ✗ (81%) ● │  status bar
+│Level 2/3 · 37 / 250 · 30 ✓ 7 ✗ 81% ⌃ ●│  status bar
 └─────────────────────────────┘
 ```
 
@@ -3753,6 +3794,7 @@ pull brings the server's; version 5 creates `lexicon_packs`.
 | `set_cascade_settings` | cascade, `settings` (setting name to a value, or null for the default: changes made for this cascade on all devices; see [Where a setting applies](#where-a-setting-applies)), at | the cascade exists (`not_found`) and is not trashed (`trashed`); `settings` names at least one setting, every name lower-case letters and underscores, at most 40, no NUL in any value, answer mode `flashcard` or `typed`, `show_definitions`, `show_hooks`, `reveal_correct`, `show_found_count`, `require_alphabetical`, `show_probability` and `definition_column` flags, leave value decimals 0–3, and the settings the cascade then holds at most 64 and 16 KB; otherwise `invalid`. It is not subject to the options' `stale` rule | Merge each carried setting into the cascade's `settings` as `{ value, at }`, `at` clamped like every device time: per setting, the change with the later `at` is kept (the new one when they are equal), so an older operation is applied but loses the settings changed since. Stamps the cascade's `updated_seq`, so the other devices pull it. The settings apply at once, to what the player shows |
 | `restore_quiz` | quiz, shuffle seed | the quiz is cleared and not purged | Push it back as the new deepest level with a new attempt shuffled by the seed, cursor 0 stamped from the operation; bring back its cascade if it was trashed, and only then set `cleared_at` to now on its other cleared quizzes |
 | `trash_cascade` | cascade | the cascade is not trashed (`trashed`) | Trash it |
+| `trash_quiz` | quiz | the quiz is active (`not_active`), its cascade is not trashed (`trashed`), and it is not the Source quiz (`invalid`) | [Delete the level](#deleting-a-level): set it cleared with `cleared_at` now, at the level it held; move every deeper active level up one (two statements, through levels above the old depth, so one active quiz per level holds row by row); lower the cascade's depth by one. Its grades, attempt and cursor stay as they were |
 | `restore_cascade` | cascade | the cascade is trashed (`not_trashed`) and not purged | Restore it as it was, setting `cleared_at` to now on its cleared quizzes |
 | `purge_quiz` | quiz | the quiz is cleared (`not_cleared`) and its cascade is not trashed (`trashed`) | Delete it permanently and record a tombstone; subtract its level and its attempt rows from the cascade's and the account's [storage](#storage-limit), stamping the cascade with this sequence so its new figure is pulled |
 | `purge_cascade` | cascade | the cascade is trashed (`not_trashed`) | Delete it and all its quizzes permanently and record tombstones; take its [storage](#storage-limit) off the account's total |
@@ -4372,7 +4414,9 @@ offline**. Using one device on a plane never conflicts. The rules:
 | A question of an already-passed run regraded on another device | The grade applies: a `grade` needs only an active quiz and a matching attempt seed, and never checks the position against `run_start` (see [Segments](#segments)). It changes that attempt's counters and nothing else, because the run's drill quiz already exists and `origin_segment_end` is unique per parent attempt, so the run cannot descend again. The regrading device's own `move_cursor` inside the passed run is rejected as `bad_cursor`, which is never counted, and its `finish_segment` for that boundary as `duplicate_segment`, which carries the run notice. A question graded correct at Level N while it is being drilled at Level N + 1 is the ordinary case of the same question on several levels. |
 | A cascade trashed on one device while the other keeps studying it | The trash wins once it reaches the server. The other device's grades, cursor moves, finishes and option changes on that cascade are rejected as `trashed` and dropped in the rebase, with a notice: "This cascade was moved to the Trash on another device. 17 answers from this device weren't kept." Restoring it brings back what the server has. |
 | A cascade trashed on one device while another restores one of its quizzes | Whichever arrives first applies, and the other applies on top, since `restore_quiz` is allowed on a trashed cascade: a restore after the trash brings the cascade back with the restored quiz as its deepest level; a trash after the restore puts the restored quiz in the Trash with the cascade. The device that trashed it sees the cascade back on its next pull, with no notice, because nothing of its own was dropped. |
-| The same trash, restore or purge sent from two devices | The first applies. The second is rejected (`trashed`, `not_trashed`, `not_cleared` or `not_found`) with no notice, because nothing that was the user's work was dropped. |
+| The same trash, restore or purge sent from two devices | The first applies. The second is rejected (`trashed`, `not_trashed`, `not_cleared`, `not_active` for a level deleted twice, or `not_found`) with no notice, because nothing that was the user's work was dropped. |
+| A level deleted on one device while the other studies or finishes it | Whichever arrives first wins. A deletion after the finish is rejected as `not_active` when the finish cleared the quiz (no notice: the level is in the Trash either way) and applies when the finish reset it. A finish or grade after the deletion is rejected as `not_active`; the rebase tells a deleted level from a finished one by the attempt row (a deleted quiz has none for its attempt) and says "Level N was deleted on another device. 12 answers from this device weren't kept." |
+| A level deleted on one device while the other finishes the deepest level | Both apply, in arrival order, since neither names the other's quiz: the deletion moves the levels below it up one, and the finish works on whatever level its quiz holds by then. A `finish` on a level that is no longer the deepest is `not_deepest` as for a restore. |
 | A cascade purged on one device while the other, offline throughout, kept studying it | The tombstone wins. The other device's operations on it are rejected as `not_found` and dropped, the tombstone removes the cascade with its question keys and answers, and the notice reads "This cascade was deleted, on another device or by the Trash's retention period. 200 answers from this device weren't kept.", with no Restore hint, since there is nothing to restore. |
 | The same quiz finished on one device and a run of it finished on another | Whichever arrives first wins. A `finish` after a `finish_segment` is rejected because the quiz is no longer the deepest level; a `finish_segment` after a `finish` is rejected because its attempt is out of date. The loser's dependent operations are dropped. |
 | A quiz restored on one device while the other finishes the deepest level | Whichever arrives first wins. If the restore lands first, the `finish` is rejected because its quiz is no longer the deepest level. If the finish lands first, the restore still applies, on top of the new deepest level. |
@@ -4416,7 +4460,8 @@ device or by the Trash's retention period."; `invalid` and `error` as under
 them, whether because this device sent none or because the one it sent was
 applied, the
 first sentence follows the grades' reason: `stale_attempt` or `not_active`
-"Level N was finished on another device."; `stale` "Level N was also answered
+"Level N was finished on another device.", or for `not_active` on a
+[deleted level](#deleting-a-level) "Level N was deleted on another device."; `stale` "Level N was also answered
 on another device."; `error` "Level N's answers could not be saved on the
 server."; `trashed` and `not_found` the cascade sentences above, the latter only
 in the deletion case the paragraph below sets out.
@@ -4584,11 +4629,19 @@ of divergence (see [Monitoring](#deployment-and-operations)).
 
 ## Schema
 
-There is a single migration, `backend/migrations/0001_initial.sql`, run by SQLx
-at startup (SQLx creates its own `_sqlx_migrations` table). It is edited in
-place until the first deployment, and each edit is logged in
-`docs/migration-edits.md`. From the first `terraform apply` on, migrations
+The first migration, `backend/migrations/0001_initial.sql`, is run by SQLx
+at startup (SQLx creates its own `_sqlx_migrations` table). It was edited in
+place until the first deployment, each edit logged in
+`docs/migration-edits.md`, and is frozen now that Acrodont is live. From the
+first `terraform apply` on, migrations
 are **append-only and additive**, with no "until the real launch" exception.
+Since then: `0002_trash_quiz.sql` adds `trash_quiz` to `sync_op_type`
+([Deleting a level](#deleting-a-level)). That value ships with the code that
+writes it, in one release, because nothing can misread it: the server writes it
+only into `sync_operations`, every read of `op_type` casts it to text, and an
+older server rejects an operation type it does not know as `invalid` before it
+records anything, so a device ahead of a rolled-back server only loses its
+deletion.
 Birdtest kept editing its first migration after going live, which cost it
 production resets, deleted backups and every user re-registering.
 - **Numbered files**, never editing or removing an applied one.
@@ -4656,6 +4709,7 @@ CREATE TYPE sync_op_type AS ENUM (
     'trash_cascade', 'restore_cascade', 'purge_quiz', 'purge_cascade',
     'set_cascade_options', 'set_cascade_settings'
 );
+-- 0002_trash_quiz.sql: ALTER TYPE sync_op_type ADD VALUE 'trash_quiz'.
 
 CREATE TYPE sync_op_status AS ENUM ('applied', 'rejected');
 
@@ -6351,8 +6405,8 @@ Components:
   single joined tiles without brackets.
 - **`CascadeLadder`**: the levels of a cascade, with sizes, attempts, last
   scores, the current run of any segmented level, which level is current, a
-  pending level shown as "waiting for download", and a per-level **Export…**
-  action. A level's run is computed from the cascade's options, which every
+  pending level shown as "waiting for download", and per-level **Export…** and
+  **Delete…** (never on Level 1) actions. A level's run is computed from the cascade's options, which every
   level reads (`levelRows` in `lib/player/ladder.ts`, like `statusRows` and
   `segmentText` in `lib/player/segment.ts`, takes them). Above twelve levels the ones between the
   Source quiz and the deepest few collapse into one row with their count, behind
