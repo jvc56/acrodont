@@ -560,6 +560,10 @@ because searching runs on the server.
    `429` takes the same path**, since the user cannot act on the difference
    between a busy instance and a spent bucket and neither is a fault of their
    filters; only a `400` ever marks a row.
+   **Enter** in a filter's field searches at once, without the debounce (still
+   within the interval and the reserve), and selects the field's text, as
+   Zyzzyva's Search does, so the next search is typed straight over it. In a word
+   list, Enter is a new line.
    Create Cascade retries a `5xx` with the same body, as it already does, **and
    a `429` the same way**, after `Retry-After`, with the button reading "the
    server is busy" until it goes through: the device-minted ids make the repeat
