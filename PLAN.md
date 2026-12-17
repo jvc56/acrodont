@@ -726,7 +726,8 @@ as the term of the data model and the API.
   **A cascade always opens with the menu
   hidden**, whatever happened last time: **☰** in the quiz area's corner
   shows it for this visit and **«** hides it again.
-- **The status bar** along the bottom, outside the quiz area, shows the level,
+- **The status bar** along the bottom, outside the quiz area (on a phone, a
+  one-line bar that opens a sheet: see [Touch zones](#touch-zones)), shows the level,
   the pass, the card shown out of the level with the share of the level graded
   in this pass in parentheses (with a thin progress line above it), the score
   with the share of graded questions correct in parentheses — green when it is
@@ -909,7 +910,7 @@ quizzes work by default (**flashcard mode**). The answer that Show / Next reveal
   notes below ("already entered", "type one word at a time").
 - **The found count** (`3 of 9 found`) is **off by default**: knowing how many
   anagrams are left is a hint. A display setting on the device turns it on, and
-  it then shows in the status bar (in the header on a phone) until the reveal.
+  it then shows in the status bar (on a phone, in the bar's place for the score) until the reveal.
 - The user types a word and presses **Enter**. Input is upper-cased, trimmed,
   and converted to tiles (see [Tiles](#tiles)).
   - A word that is **one of the answers and not yet entered** joins the found
@@ -1031,18 +1032,36 @@ defaults** on the Account page.
 
 #### Touch zones
 
-In the touch layout, the quiz area fills the screen below a slim top bar. The
-bar holds the menu button, level and progress (with the run when the quiz has a
-[segment size](#segments)), and the settings button, and the menu opens a drawer
-with navigation, the ladder, the quiz's [options](#quiz-options) and cascade
-details. The quiz
-area is divided into three tap zones, one per action.
+In the touch layout, the quiz area fills the screen between a slim top bar and
+the status bar. The top bar holds the menu button, the cascade's name and the
+Preferences button (⚙). The quiz's status is at the bottom, away from the
+question, in two parts:
+
+- **The bar**, one line under a thin progress line: the level (`L2`), the card
+  out of the level (`14 / 120`), and the share of graded questions correct,
+  green or red as on the desktop (while a typed card is being answered, the
+  found count instead, when it is on), with the sync status as a dot and a ⌃ at
+  the right. A tap opens the sheet.
+- **The sheet**, rising from the bottom over the dimmed quiz: **Level N of D**,
+  then the pass, the card with the share of the level graded, the score, the
+  clear threshold, the run when the quiz has a [segment size](#segments), and
+  the found count; the full sync status; and **Ladder**, which opens
+  Preferences at this cascade's ladder. ⌄, a tap outside it, or Escape closes
+  it, and closing it acts on nothing under it.
+
+Both always show **the quiz being studied**, the deepest level: while a run's
+misses are drilled, that is the drill level, with its own numbers. Hiding the
+status bar (a display setting) hides the numbers and the progress line; the bar
+keeps its place, with the dot and ⌃, and still opens the sheet, so the zones
+never move.
+
+The quiz area is divided into three tap zones, one per action.
 
 Portrait:
 
 ```
 ┌─────────────────────────────┐
-│ ☰    L2 · 37/250 · 80%    ⚙ │  top bar (not part of the quiz area)
+│ ☰    Studying: CSW24 7s   ⚙ │  top bar (not part of the quiz area)
 ├─────────────────────────────┤
 │         ↶  Previous         │  15%
 ├─────────────────────────────┤
@@ -1055,6 +1074,8 @@ Portrait:
 │                             │
 ├─────────────────────────────┤
 │       ✓ ⇄ ✗   Toggle        │  25%
+├─────────────────────────────┤
+│ L2  37 / 250  92.31%    ● ⌃ │  status bar (not part of the quiz area)
 └─────────────────────────────┘
 ```
 

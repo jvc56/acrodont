@@ -9,6 +9,9 @@
 	import { applyUpdate } from '$lib/sw/client.svelte';
 	import { syncState } from '$lib/sync/runtime.svelte';
 
+	/** Compact: the dot alone, its words for screen readers and as a tooltip (the phone's status bar). */
+	let { compact = false }: { compact?: boolean } = $props();
+
 	let text = $derived.by(() => {
 		if (session.signedOutInAnotherTab) return 'Signed out in another tab';
 		if (session.needsLogin || syncState.status === 'needs_login') return 'Log in to sync';
@@ -31,6 +34,12 @@
 	});
 </script>
 
+{#if compact}
+	<span class="inline-flex items-center" role="status" title={text}>
+		<span class="inline-block h-2 w-2 shrink-0 rounded-full" class:bg-green-600={text === 'Synced'} class:bg-muted-foreground={text !== 'Synced'}></span>
+		<span class="sr-only">{text}</span>
+	</span>
+{:else}
 <!-- Flush right in a fixed box: "Synced" stays in the corner, and a longer label grows to the left. -->
 <div class="flex w-40 shrink-0 items-center justify-end gap-2 text-sm whitespace-nowrap" role="status" title={text}>
 	<span class="inline-block h-2 w-2 shrink-0 rounded-full" class:bg-green-600={text === 'Synced'} class:bg-muted-foreground={text !== 'Synced'}></span>
@@ -42,3 +51,4 @@
 		<span class="truncate">{text}</span>
 	{/if}
 </div>
+{/if}

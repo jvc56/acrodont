@@ -8,7 +8,7 @@
 	// cascades, this device); banners, the completion screen, and a trashed
 	// cascade's Restore.
 	import { INFO, SCOPE } from '$lib/settings-info';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api } from '$lib/api';
@@ -41,6 +41,8 @@
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import PanelBottomCloseIcon from '@lucide/svelte/icons/panel-bottom-close';
 	import PanelBottomOpenIcon from '@lucide/svelte/icons/panel-bottom-open';
+	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
+	import ChevronUpIcon from '@lucide/svelte/icons/chevron-up';
 	import { actionFor, Debounce, inputOwns, keyStroke, mouseStroke, wheelStroke, type Action } from '$lib/player/bindings';
 	import { Player, type PlayerView } from '$lib/player/controller';
 	import { levelRows, type LevelRow } from '$lib/player/ladder';
@@ -57,6 +59,12 @@
 	let desktop = $state(true);
 	let landscape = $state(false);
 	let settingsOpen = $state(false);
+	/** The phone's quiz status sheet, opened from the bar at the bottom. */
+	let statusOpen = $state(false);
+	let statusClose = $state<HTMLButtonElement | null>(null);
+	$effect(() => {
+		if (statusOpen) statusClose?.focus();
+	});
 	let typedText = $state('');
 	let typedInput = $state<HTMLInputElement | null>(null);
 	let typedFocused = $state(false);
@@ -71,11 +79,8 @@
 	const wheel = new Debounce(150);
 
 	let rows = $derived<LevelRow[]>(v?.cascade ? levelRows(v.quizzes, v.cascade.depth, attempts) : []);
-	let run = $derived.by(() => {
-		if (!v?.quiz) return null;
-		const ri = runIndicator(quizState(v.quiz));
-		return ri ? runIndicatorText(ri) : null;
-	});
+	let runInfo = $derived(v?.quiz ? runIndicator(quizState(v.quiz)) : null);
+	let run = $derived(runInfo ? runIndicatorText(runInfo) : null);
 	let dsp = $derived(display.value);
 	/** Typed mode's "3 of 9 found", when the display setting asks for it and the card is still being typed. */
 	let foundCount = $derived.by(() => {
@@ -226,6 +231,10 @@
 			if (e.key === 'Escape') settingsOpen = false;
 			return;
 		}
+		if (statusOpen) {
+			if (e.key === 'Escape') statusOpen = false;
+			return;
+		}
 		if (!v || v.status !== 'ready') return;
 		const t = e.target as HTMLElement | null;
 		const inTyped = t === typedInput;
@@ -315,7 +324,7 @@
 	// typed straight away, with no click in the box.
 	$effect(() => {
 		const input = typedInput;
-		if (typingCard && input && !settingsOpen && !confirmState.current) input.focus();
+		if (typingCard && input && !settingsOpen && !statusOpen && !confirmState.current) input.focus();
 	});
 
 	async function onTypedKey(e: KeyboardEvent) {
@@ -715,13 +724,10 @@
 	</div>
 {:else}
 	<div class="flex h-dvh flex-col">
-		<header class="flex items-center justify-between border-b px-3 py-2 text-sm">
+		<!-- The header names the cascade; the quiz's status is in the bar at the bottom. -->
+		<header class="flex items-center justify-between gap-3 border-b px-3 py-2 text-sm">
 			<a href="/cascades" aria-label="Menu">☰</a>
-			<span>
-				{#if v?.quiz && v.cascade}
-					L{v.quiz.level} · {(v.card?.pos ?? v.quiz.cursor) + 1}/{v.quiz.question_count} · {v.cascade.clear_threshold}%{#if run} · {run}{/if}{#if foundCount} · {foundCount}{/if}
-				{/if}
-			</span>
+			<span class="min-w-0 truncate text-muted-foreground">{v?.cascade?.name ?? ''}</span>
 			<span class="flex items-center gap-3">
 				<button onclick={openSettings} aria-label="Preferences" title="Preferences">⚙</button>
 			</span>
@@ -745,12 +751,57 @@
 				</div>
 				<button class="text-muted-foreground" style={landscape ? 'width:25%' : 'height:25%'} onclick={() => act('toggle_grade')}>✓ ⇄ ✗ Toggle</button>
 			</div>
+			{@render phoneStatusBar()}
 			{@render typedBar(true)}
 		{:else}
 			<div class="p-6">{@render status()}</div>
 		{/if}
 	</div>
 {/if}
+
+{#snippet phoneStatusBar()}
+	<!-- The phone's status bar: the level, the card, and the score (the found
+	     count while typing), a tap opening the sheet with the rest. Hidden, it
+	     keeps its place with the sync dot and the button alone, so the zones
+	     never move. -->
+	{#if v?.quiz && v.cascade}
+		<footer class="shrink-0 border-t text-sm" class:border-transparent={dsp.status_bar_hidden}>
+			<div class="h-0.5" class:bg-muted={!dsp.status_bar_hidden} aria-hidden="true">
+				{#if !dsp.status_bar_hidden}<div class="h-full bg-foreground/50" style={`width: ${progress}%`}></div>{/if}
+			</div>
+			<button
+				class="flex h-11 w-full items-center gap-4 px-4 text-left tabular-nums"
+				data-status-bar
+				aria-haspopup="dialog"
+				aria-expanded={statusOpen}
+				onclick={() => (statusOpen = true)}
+			>
+				{#if !dsp.status_bar_hidden}
+					<span class="font-semibold" data-level>L{v.quiz.level}</span>
+					<span data-card-count>{(v.card?.pos ?? v.quiz.cursor) + 1} / {v.quiz.question_count}</span>
+					{#if foundCount}
+						<span>{foundCount}</span>
+					{:else if correctPct !== null}
+						<span class:text-green-600={onTrack} class:text-red-600={onTrack === false} data-on-track={onTrack}>{pct(correctPct)}</span>
+					{/if}
+				{:else}
+					<span class="sr-only">Show the quiz status</span>
+				{/if}
+				<span class="ml-auto flex items-center gap-3 text-muted-foreground">
+					<SyncStatus compact />
+					<ChevronUpIcon class="size-4" aria-hidden="true" />
+				</span>
+			</button>
+		</footer>
+	{/if}
+{/snippet}
+
+{#snippet statusRow(label: string, value: string)}
+	<div class="flex justify-between gap-4 border-b py-2.5">
+		<dt class="text-muted-foreground">{label}</dt>
+		<dd class="text-right">{value}</dd>
+	</div>
+{/snippet}
 
 {#snippet scopeHead(id: string, title: string, badge: string, text: string)}
 	<div class="space-y-1 border-b pb-2">
@@ -761,6 +812,60 @@
 		<p class="text-xs text-muted-foreground">{text}</p>
 	</div>
 {/snippet}
+
+{#if statusOpen && v?.quiz && v.cascade}
+	{@const q = v.quiz}
+	<!-- The phone's quiz status, for the quiz being studied (a drill level's
+	     own numbers while it is drilled): everything the desktop status bar
+	     shows, and the clear threshold. -->
+	<div class="fixed inset-0 z-40 flex items-end justify-center bg-black/50" role="presentation" onclick={() => (statusOpen = false)}>
+		<div
+			class="max-h-full w-full max-w-lg overflow-y-auto rounded-t-2xl border-t bg-background px-5 pt-2 pb-6 text-sm tabular-nums"
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="status-sheet-title"
+			tabindex="-1"
+			onclick={(e) => e.stopPropagation()}
+			onkeydown={(e) => e.key === 'Escape' && (statusOpen = false)}
+		>
+			<div class="mx-auto mb-2 h-1 w-10 rounded-full bg-muted" aria-hidden="true"></div>
+			<div class="flex items-center justify-between">
+				<h2 id="status-sheet-title" class="text-lg font-semibold">Level {q.level} of {v.cascade.depth}</h2>
+				<button
+					bind:this={statusClose}
+					class="flex size-11 items-center justify-center text-muted-foreground"
+					onclick={() => (statusOpen = false)}
+					aria-label="Hide the quiz status"><ChevronDownIcon class="size-5" aria-hidden="true" /></button
+				>
+			</div>
+			<dl>
+				{@render statusRow('Pass', String(q.attempt))}
+				{@render statusRow('Card', `${(v.card?.pos ?? q.cursor) + 1} of ${q.question_count} · ${pct(gradedPct)} graded`)}
+				<div class="flex justify-between gap-4 border-b py-2.5">
+					<dt class="text-muted-foreground">Score</dt>
+					<dd class="text-right">
+						{q.correct_count} ✓ {q.missed_count} ✗{#if correctPct !== null}{' · '}<span class:text-green-600={onTrack} class:text-red-600={onTrack === false} data-on-track={onTrack}>{pct(correctPct)}</span>{/if}
+					</dd>
+				</div>
+				{@render statusRow('Clears at', `${v.cascade.clear_threshold}%`)}
+				{#if runInfo}{@render statusRow('Run', `${runInfo.run} of ${runInfo.total} · card ${runInfo.position} of ${runInfo.length}`)}{/if}
+				{#if foundCount}{@render statusRow('Found', foundCount)}{/if}
+			</dl>
+			<div class="flex items-center justify-between gap-4 pt-3">
+				<button
+					class="underline"
+					onclick={async () => {
+						statusOpen = false;
+						await openSettings();
+						await tick();
+						jump('prefs-cascade');
+					}}>Ladder</button
+				>
+				<SyncStatus />
+			</div>
+		</div>
+	</div>
+{/if}
 
 {#if settingsOpen}
 	<div class="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" role="presentation" onclick={() => (settingsOpen = false)}>

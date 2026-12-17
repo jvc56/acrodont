@@ -65,6 +65,7 @@ as a link (`[mail] confirm …`).
 - [ ] **S-7** **Do** go offline (DevTools Offline, or `docker compose stop backend`) and keep studying, then reload. **Expect** the app still loads and studies; SyncStatus says changes are waiting; back online, it says "Synced".
 - [ ] **S-8** **Do** `./scripts/dev.py --two-devices`, grade in one profile, then switch to the other. **Expect** the grades arrive within the sync interval (about 30 s) or at once on focus.
 - [ ] **S-9** **Do** the same quiz on both devices offline, then bring both online. **Expect** a notice naming what wasn't kept, never a silent loss.
+- [ ] **S-10** **Do** at phone width, open "Segments", finish a run with a miss, then tap the bar at the bottom. **Expect** the header shows the cascade's name; the bar shows the drill level, its card and its score; the sheet adds the pass, the share graded, the clear threshold and the sync status, and Ladder opens Preferences at the ladder. Hiding the status bar in Preferences leaves the bar's place and the zones where they were.
 
 ## Part 3: cascades, Trash, export, account
 
