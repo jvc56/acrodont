@@ -301,6 +301,7 @@ pub async fn apply(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpRes
         "finish" => finish(conn, ctx, op).await,
         "finish_segment" => finish_segment(conn, ctx, op).await,
         "restore_quiz" => restore_quiz(conn, ctx, op).await,
+        "trash_quiz" => trash_quiz(conn, ctx, op).await,
         "trash_cascade" => trash_cascade(conn, ctx, op).await,
         "restore_cascade" => restore_cascade(conn, ctx, op).await,
         "purge_quiz" => purge_quiz(conn, ctx, op).await,
@@ -615,6 +616,41 @@ async fn restore_quiz(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> Op
         new_quiz_question_count: Some(qs.len() as i32),
         new_quiz_questions_hash: Some(questions_hash(&qs)),
     })
+}
+
+/// Deleting a level (PLAN.md § Deleting a level): the quiz goes to the Trash
+/// at the level it held, as a cleared quiz does, with its grades, and every
+/// deeper active level moves up one.
+async fn trash_quiz(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> OpResult {
+    let quiz = uuid_of(op, "quiz_id")?;
+    let mut l = load_quiz(conn, ctx.user, quiz).await?;
+    let depth = l.cascade.depth as i32;
+    rules::trash_quiz(&mut l.cascade, &l.quiz)?;
+    sqlx::query!("UPDATE quizzes SET status = 'cleared', cleared_at = now(), updated_seq = $2 WHERE id = $1", quiz, ctx.seq)
+        .execute(&mut *conn)
+        .await?;
+    // Up one level, in two statements: one active quiz per level is checked
+    // row by row, so the deeper levels go above the old depth first and then
+    // down to their places, and no two ever meet on a level.
+    sqlx::query!(
+        "UPDATE quizzes SET level = level + $3, updated_seq = $4
+         WHERE cascade_id = $1 AND status = 'active' AND level > $2",
+        l.cascade_id,
+        l.quiz.level as i32,
+        depth,
+        ctx.seq,
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query!(
+        "UPDATE quizzes SET level = level - $2 - 1 WHERE cascade_id = $1 AND status = 'active' AND level > $2",
+        l.cascade_id,
+        depth,
+    )
+    .execute(&mut *conn)
+    .await?;
+    write_cascade(conn, ctx, l.cascade_id, &l.cascade, None).await?;
+    Ok(Effects::default())
 }
 
 /// Sets `cleared_at` to now on a cascade's cleared quizzes, so each gets a full

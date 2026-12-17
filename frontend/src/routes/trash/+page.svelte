@@ -2,7 +2,8 @@
 	// The Trash (PLAN.md § Trash page): finished quizzes and trashed cascades,
 	// grouped by cascade and collapsed, each group rendering its entries in
 	// pages of 100 behind Show more, since one segmented attempt can leave tens
-	// of thousands. Entries show the final score, cleared or replaced, and the
+	// of thousands. Entries show the final score, cleared or replaced (or that
+	// the level was deleted), and the
 	// date it will be deleted forever, or "deleted forever 30 days after this
 	// syncs" while that date is provisional. ("Purge" is the operation's name,
 	// never the page's word.)
@@ -97,7 +98,7 @@
 								<span class="min-w-40">
 									{e.kind === 'cascade' ? 'The whole cascade' : `Level ${e.quiz!.level} · ${e.quiz!.question_count}`}
 								</span>
-								{#if e.score !== null}<span>{e.score}% · {e.outcome === 'replaced' ? 'replaced' : 'cleared'}</span>{/if}
+								{#if e.score !== null}<span>{e.score}% · {e.outcome === 'replaced' ? 'replaced' : 'cleared'}</span>{:else if e.outcome === 'deleted'}<span>deleted</span>{/if}
 								<span class="text-muted-foreground">
 									{#if e.provisional}deleted forever {days} days after this syncs{:else if e.purgesAt}deleted forever on {date(e.purgesAt)}{/if}
 								</span>

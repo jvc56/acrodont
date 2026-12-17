@@ -2,7 +2,7 @@ import { test, expect, chromium, devices, type Page } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { apiCascade, confirm, createCascade, idb, login, newUser, playLevel, playerPref, press } from './support';
+import { apiCascade, confirm, createCascade, idb, login, newUser, openPlayerSettings, playLevel, playerPref, press } from './support';
 
 // PLAN.md § End-to-end tests: the shorter journeys.
 
@@ -90,6 +90,33 @@ for (const [name, ctxOpts] of [
 		await ctx.close();
 	});
 }
+
+// Deleting a level (PLAN.md § Deleting a level): any level but Level 1, from
+// the ladder in Preferences; the levels below move up one; the Trash lists it
+// as deleted, and Restore brings it back as the deepest level.
+test('a level deleted from the ladder moves the deeper ones up and restores from the Trash', async ({ page }) => {
+	await newUser(page, 'dellevel');
+	const player = await createCascade(page, { name: 'Delete a level' });
+	expect(await playLevel(page, (i) => i < 5)).toMatch(/^Level 1/); // 5 missed: Level 2
+	expect(await playLevel(page, (i) => i < 2)).toMatch(/^Level 2/); // 2 missed: Level 3
+	await expect(page.getByText('Level 3 of 3')).toBeVisible({ timeout: 15_000 });
+	await openPlayerSettings(page);
+	const dialog = page.getByRole('dialog', { name: 'Preferences' });
+	await expect(dialog.getByRole('button', { name: 'Delete Level 1' })).toHaveCount(0);
+	await dialog.getByRole('button', { name: 'Delete Level 2' }).click();
+	await expect(page.getByRole('alertdialog')).toContainText('The level below it moves up one.');
+	await confirm(page, 'Delete level');
+	await expect(dialog.locator('[data-level="3"]')).toHaveCount(0);
+	await dialog.getByRole('button', { name: 'Close' }).click();
+	await expect(page.getByText('Level 2 of 2')).toBeVisible({ timeout: 15_000 });
+	await page.goto('/trash');
+	await expect(page.getByText('Level 2 · 5')).toBeVisible({ timeout: 15_000 });
+	await expect(page.getByText('deleted', { exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Restore' }).click();
+	await expect(page.getByText('The Trash is empty.')).toBeVisible({ timeout: 15_000 });
+	await page.goto(player);
+	await expect(page.getByText('Level 3 of 3')).toBeVisible({ timeout: 30_000 });
+});
 
 test('a cascade trashed offline is listed in the Trash with "deleted forever 30 days after this syncs"', async ({ page, context }) => {
 	await newUser(page, 'trashoff');

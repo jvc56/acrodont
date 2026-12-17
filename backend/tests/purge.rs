@@ -4,7 +4,7 @@
 mod common;
 
 use chrono::{DateTime, Duration, Utc};
-use common::sync::{finish_op, grades, insert_cascade, insert_cleared_chains, one, play_and_finish, quiz_now, Device, Setup};
+use common::sync::{finish_op, grades, insert_cascade, insert_cleared_chains, one, play_and_finish, quiz_now, rows, Device, Setup};
 use common::TestApp;
 use serde_json::json;
 use uuid::Uuid;
@@ -281,4 +281,76 @@ async fn a_restored_chain_quiz_stays_a_chain(pool: sqlx::PgPool) {
             .await
             .unwrap();
     assert_eq!((prog.as_str(), seg, is_chain), ("drill", 0, true));
+}
+
+async fn depth(app: &TestApp, s: &Setup) -> i32 {
+    sqlx::query_scalar("SELECT depth FROM cascades WHERE id = $1").bind(s.cascade_id).fetch_one(app.db()).await.unwrap()
+}
+
+/// Deleting a level (PLAN.md § Deleting a level): a middle level goes to the
+/// Trash at the level it held and the deeper ones move up one, so one active
+/// quiz per level still holds; the Source quiz is never deleted; a deleted
+/// level finishes nothing, restores as the deepest and purges like a cleared
+/// one; and another device's pull carries the new levels.
+#[sqlx::test]
+async fn deleting_a_level(pool: sqlx::PgPool) {
+    let app = app_with(pool, &[]).await;
+    let s = Setup::new(10);
+    let mut d = setup(&app, &s).await;
+    let (_, l2) = play_and_finish(&app, &mut d, s.source_id, "CCCCCCMMMM").await;
+    let (_, l3) = play_and_finish(&app, &mut d, l2, "CCMM").await;
+    let (_, l4) = play_and_finish(&app, &mut d, l3, "CM").await;
+    let (_, l5) = play_and_finish(&app, &mut d, l4, "M").await; // nothing correct: reshuffled, no Level 5
+    assert_eq!(depth(&app, &s).await, 4);
+    assert!(!exists(&app, l5).await);
+
+    let r = d.op("trash_quiz", json!({ "quiz_id": s.source_id }));
+    assert_eq!(one(&mut d, r).await, "invalid");
+    let r = d.op("trash_quiz", json!({ "quiz_id": Uuid::new_v4() }));
+    assert_eq!(one(&mut d, r).await, "not_found");
+
+    // A middle level: Level 4 moves up to 3.
+    let r = d.op("trash_quiz", json!({ "quiz_id": l2 }));
+    assert_eq!(one(&mut d, r).await, "applied");
+    let q2 = quiz_now(&app, l2).await;
+    assert_eq!((q2.level, q2.status.as_str()), (2, "cleared"));
+    assert_eq!(quiz_now(&app, l3).await.level, 2);
+    assert_eq!(quiz_now(&app, l4).await.level, 3);
+    assert_eq!(depth(&app, &s).await, 3);
+    let r = d.op("trash_quiz", json!({ "quiz_id": l2 }));
+    assert_eq!(one(&mut d, r).await, "not_active");
+    let (f, _) = finish_op(&app, &mut d, l2, "7").await;
+    assert_eq!(one(&mut d, f).await, "not_active");
+
+    // Another device sees the new levels and the Trash.
+    let mut e = d.sibling(&app);
+    e.qrf = vec![s.cascade_id];
+    let (_, pages) = e.sync_all(vec![]).await;
+    let level_of = |id: Uuid| {
+        rows(&pages, "quizzes").into_iter().find(|q| q["id"] == id.to_string()).map(|q| (q["level"].clone(), q["status"].clone()))
+    };
+    assert_eq!(level_of(l2), Some((json!(2), json!("cleared"))));
+    assert_eq!(level_of(l3), Some((json!(2), json!("active"))));
+    assert_eq!(level_of(l4), Some((json!(3), json!("active"))));
+    let c = rows(&pages, "cascades");
+    assert_eq!(c[0]["depth"], json!(3));
+
+    // The deepest: Level 3 goes and Level 2 is the deepest, finishable again.
+    let r = d.op("trash_quiz", json!({ "quiz_id": l4 }));
+    assert_eq!(one(&mut d, r).await, "applied");
+    assert_eq!(depth(&app, &s).await, 2);
+    // Restored, a deleted level comes back as the new deepest.
+    let r = d.op("restore_quiz", json!({ "quiz_id": l2, "shuffle_seed": "9" }));
+    assert_eq!(one(&mut d, r).await, "applied");
+    let q2 = quiz_now(&app, l2).await;
+    assert_eq!((q2.level, q2.status.as_str()), (3, "active"));
+    // And a deleted level purges like a cleared one.
+    let r = d.op("purge_quiz", json!({ "quiz_id": l4 }));
+    assert_eq!(one(&mut d, r).await, "applied");
+    assert!(!exists(&app, l4).await);
+    // In a trashed cascade, nothing is deleted.
+    let t = d.op("trash_cascade", json!({ "cascade_id": s.cascade_id }));
+    one(&mut d, t).await;
+    let r = d.op("trash_quiz", json!({ "quiz_id": l2 }));
+    assert_eq!(one(&mut d, r).await, "trashed");
 }

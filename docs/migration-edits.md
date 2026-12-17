@@ -3,6 +3,10 @@
 The migration is PLAN.md § Schema (lines 3008–3700) verbatim. Every edit made
 to fix a real error is logged here with its reason.
 
+Acrodont is deployed, so `0001_initial.sql` is frozen: no more edits are logged
+here. Every schema change since is a new numbered file (`0002_trash_quiz.sql`
+first), as PLAN.md § Schema says.
+
 
 
 ## 2026-11-09: the question ceiling is 130,000

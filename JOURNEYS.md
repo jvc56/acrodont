@@ -68,7 +68,7 @@ as a link (`[mail] confirm …`).
 
 ## Part 3: cascades, Trash, export, account
 
-- [ ] **C-1** **Do** build a cascade: Anagram, CSW24, Length 7–8, then preview. **Expect** a count and a sample; Create opens it.
+- [ ] **C-1** **Do** build a cascade: Anagram, CSW24, Length 7–8, then preview. **Expect** a count and a sample; Create opens it. Enter in a filter's field searches at once and selects its text, ready to type over.
 - [ ] **C-2** **Do** look at the header on `/cascades`. **Expect** "18 of 20 cascades" (or your count), with the warning in the builder.
 - [ ] **C-3** **Do** create two more cascades. **Expect** "20 of 20"; Create and Start over are disabled, with a link to the Trash.
 - [ ] **C-4** **Do** restore "Trashed" from `/trash`. **Expect** it back on `/cascades`; restoring never counts as a new cascade.
@@ -78,6 +78,7 @@ as a link (`[mail] confirm …`).
 - [ ] **C-8** **Do** change preferences and a binding on `/account`, then reload. **Expect** they persist, and reach the other device.
 - [ ] **C-9** **Do** Sign out everywhere, then use the other device. **Expect** "Log in to sync"; studying still works.
 - [ ] **C-10** **Do** delete an account. **Expect** the log-in page; logging in again fails.
+- [ ] **C-11** **Do** in "Studying", take Level 2 down a level, then Preferences → Delete… on Level 2. **Expect** Level 1 has no Delete…; the old Level 3 is Level 2 now; `/trash` lists Level 2 as "deleted", and Restore brings it back as the deepest level, on the other device too.
 
 ## Part 4: admins
 

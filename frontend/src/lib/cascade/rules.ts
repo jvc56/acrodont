@@ -263,6 +263,17 @@ export function finishSegment(c: CascadeState, q: QuizState, runMisses: number[]
 	return { kind: 'drilled', new_level: n };
 }
 
+/**
+ * Deleting a level (PLAN.md § Deleting a level): any level but the Source quiz
+ * goes to the Trash, as a cleared quiz does, at the level it held. The caller
+ * moves every deeper active level up one; the depth drops by one.
+ */
+export function trashQuiz(c: CascadeState, q: QuizState) {
+	checkLive(c, q);
+	if (q.level === 1) throw new Rejected('invalid');
+	c.depth -= 1;
+}
+
 /** Restoring a cleared quiz as the new deepest level. */
 export function restoreQuiz(c: CascadeState, q: QuizState, seed: bigint): Restored {
 	const cascadeRestored = c.trashed;

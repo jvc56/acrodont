@@ -64,6 +64,7 @@ fn op_of(o: &Value) -> Op {
             new_quiz_id: uuid(&o["new_quiz_id"]),
         },
         "restore_quiz" => Op::RestoreQuiz { quiz: q(), shuffle_seed: u64s(&o["shuffle_seed"]) },
+        "trash_quiz" => Op::TrashQuiz { quiz: q() },
         "trash_cascade" => Op::TrashCascade,
         "restore_cascade" => Op::RestoreCascade,
         "purge_quiz" => Op::PurgeQuiz { quiz: q() },
@@ -336,7 +337,7 @@ mod props {
         let mut next_id = 2u128;
         for (k, &ch) in choices.iter().enumerate() {
             let seed = u64::from(ch).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ k as u64;
-            let op = match ch % 10 {
+            let op = match ch % 11 {
                 _ if c.state.trashed => Op::RestoreCascade,
                 0..=5 => {
                     let Some(q) = c.deepest().cloned() else { continue };
@@ -369,6 +370,13 @@ mod props {
                     Op::RestoreQuiz { quiz: cleared[(ch as usize / 10) % cleared.len()], shuffle_seed: seed }
                 }
                 8 => Op::TrashCascade,
+                9 => {
+                    let levels: Vec<Uuid> = c.quizzes.values().filter(|q| q.state.active && q.state.level > 1).map(|q| q.id).collect();
+                    if levels.is_empty() {
+                        continue;
+                    }
+                    Op::TrashQuiz { quiz: levels[(ch as usize / 11) % levels.len()] }
+                }
                 _ => Op::SetCascadeOptions {
                     segment_size: Some([0, 5, 9][(ch as usize / 10) % 3]),
                     progression: None,

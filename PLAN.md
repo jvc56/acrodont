@@ -399,6 +399,8 @@ Moving on from the last question of a run that is not the last run:
   it comes back too. Level 1 is always the Source quiz, so a restored quiz is at
   Level 2 or deeper. Restoring never merges quizzes and never leaves a gap in the
   levels.
+- **Deleting a level** moves it to the Trash and the levels below it up one;
+  see [Deleting a level](#deleting-a-level).
 - **Restoring a manually trashed cascade** brings it back exactly as it was,
   except that the retention clocks of its cleared quizzes restart (see
   **Purging** below).
@@ -418,6 +420,25 @@ Moving on from the last question of a run that is not the last run:
 - **Exporting** works on anything in the Trash that has not been purged, so a
   cleared quiz can still be downloaded as a word list (see
   [Exporting words](#exporting-words)).
+
+#### Deleting a level
+
+**Delete…** on a level in the player's **Preferences** ladder, after a
+confirmation, moves that level's quiz to the Trash as a finished quiz goes, at
+the level it held, with its grades, and every level below it moves up one, so
+the levels never leave a gap; the cascade's depth drops by one. Any level can be
+deleted but Level 1, the Source quiz, which never goes to the Trash. Deleting
+the level being studied makes the level above it the deepest, where the player
+goes on. A deleted run drill (a segment chain) takes its run's misses with it:
+the quiz above has already moved past that run, and its own grades stand. The
+Trash lists a deleted level as **deleted**, with no score, since it finished no
+attempt; **Restore** brings it back like any finished quiz, as the new deepest
+level, and it purges on the same clock; once it is purged, the level that
+descended from it no longer names it as its origin (`origin_quiz_id` goes to
+null, as the foreign key sets it). It is the `trash_quiz` operation
+([Operations](#operations)), applied on the device at once, offline too, like
+every other; the shared rule vectors cover it
+([Contract fixtures](#contract-fixtures)).
 
 ### Cascade limit
 
@@ -595,7 +616,7 @@ each, for a glance. Each shows:
 With nothing listed the page is empty under its header (or, with no lexicon on
 the server, says so). Selecting a cascade opens the player at its deepest
 level, whose **Preferences** dialog holds the rest: the ladder with **Export…** per
-level, **Keep offline**, the options for new quizzes, **Start over** and
+level and **Delete…** on every level but Level 1 ([Deleting a level](#deleting-a-level)), **Keep offline**, the options for new quizzes, **Start over** and
 **Move to Trash**. The header shows how
 much of the [cascade limit](#cascade-limit) is used (`17 of 20 cascades`) and
 the sync status, which is [`SyncStatus`](#frontend) in every one of its states —
@@ -606,8 +627,10 @@ are the ones that need acting on.
 
 ### Trash page
 
-`/trash` lists finished quizzes and trashed cascades, grouped by cascade. Each
-entry shows its final score, whether it cleared or was replaced, and when it will
+`/trash` lists finished quizzes, deleted levels and trashed cascades, grouped by
+cascade. Each entry shows its final score and whether it cleared or was replaced
+(a [deleted level](#deleting-a-level) reads **deleted**, with no score: its last
+attempt row, if any, is not one it finished on), and when it will
 be **deleted forever** (`cleared_at` or `trashed_at` plus the retention period
 from the `meta` store). The page never says "purge", which is only the
 operations' and the purge task's name. A quiz this device cleared offline has no server `cleared_at`
@@ -2593,6 +2616,7 @@ stores are:
 | `set_cascade_options` | cascade, changed option fields, at | the cascade exists, is neither trashed nor purged, every carried value is in range (segment size 0 or 5 … `MAX_QUIZ_QUESTIONS`, progression one of the two, alphabetical order a flag, clear threshold 1–100, answer mode `flashcard` or `typed`; otherwise `invalid`, so an out-of-range value is a rejection and never a constraint violation recorded as `error`), and either its options were last changed by this device (`options_device_id`), or the device had seen its current options (`seen_seq` against `options_seq`), or `at` is later than its `options_changed_at`; otherwise rejected as `stale` | Set the carried fields, `options_changed_at` and `options_device_id`, as one unit. The three quiz options affect only later quizzes; the clear threshold applies at once, to every finish from then on |
 | `set_quiz_options` | quiz, changed option fields, at | the quiz is active, its cascade is not trashed, every carried value is in range as for `set_cascade_options`, `progression` and `segment_size` are not carried for a `segment_chain` quiz and `progression` is not carried for the Source quiz, which its rules ignore (`invalid`), and either its options were last changed by this device (`options_device_id`), or the device had seen its current options (`seen_seq` against `options_seq`), or `at` is later than its `options_changed_at`; otherwise rejected as `stale` | Set the carried fields, `options_changed_at` and `options_device_id`, as one unit |
 | `restore_quiz` | quiz, shuffle seed | the quiz is cleared and not purged | Push it back as the new deepest level with a new attempt shuffled by the seed, cursor 0 stamped from the operation; bring back its cascade if it was trashed, and only then set `cleared_at` to now on its other cleared quizzes |
+| `trash_quiz` | quiz | the quiz is active (`not_active`), its cascade is not trashed (`trashed`), and it is not the Source quiz (`invalid`) | [Delete the level](#deleting-a-level): set it cleared with `cleared_at` now, at the level it held; move every deeper active level up one (two statements, through levels above the old depth, so one active quiz per level holds row by row); lower the cascade's depth by one. Its grades, attempt and cursor stay as they were |
 | `trash_cascade` | cascade | the cascade is not trashed (`trashed`) | Trash it |
 | `restore_cascade` | cascade | the cascade is trashed (`not_trashed`) and not purged | Restore it as it was, setting `cleared_at` to now on its cleared quizzes |
 | `purge_quiz` | quiz | the quiz is cleared (`not_cleared`) and its cascade is not trashed (`trashed`) | Delete it permanently and record a tombstone |
@@ -3031,7 +3055,9 @@ offline**. Using one device on a plane never conflicts. The rules:
 | A question of an already-passed run regraded on another device | The grade applies: a `grade` needs only an active quiz and a matching attempt seed, and never checks the position against `run_start` (see [Segments](#segments)). It changes that attempt's counters and nothing else, because the run's drill quiz already exists and `origin_segment_end` is unique per parent attempt, so the run cannot descend again. The regrading device's own `move_cursor` inside the passed run is rejected as `bad_cursor`, which is never counted, and its `finish_segment` for that boundary as `duplicate_segment`, which carries the run notice. A question graded correct at Level N while it is being drilled at Level N + 1 is the ordinary case of the same question on several levels. |
 | A cascade trashed on one device while the other keeps studying it | The trash wins once it reaches the server. The other device's grades, cursor moves, finishes and option changes on that cascade are rejected as `trashed` and dropped in the rebase, with a notice: "This cascade was moved to the Trash on another device. 17 answers from this device weren't kept." Restoring it brings back what the server has. |
 | A cascade trashed on one device while another restores one of its quizzes | Whichever arrives first applies, and the other applies on top, since `restore_quiz` is allowed on a trashed cascade: a restore after the trash brings the cascade back with the restored quiz as its deepest level; a trash after the restore puts the restored quiz in the Trash with the cascade. The device that trashed it sees the cascade back on its next pull, with no notice, because nothing of its own was dropped. |
-| The same trash, restore or purge sent from two devices | The first applies. The second is rejected (`trashed`, `not_trashed`, `not_cleared` or `not_found`) with no notice, because nothing that was the user's work was dropped. |
+| The same trash, restore or purge sent from two devices | The first applies. The second is rejected (`trashed`, `not_trashed`, `not_cleared`, `not_active` for a level deleted twice, or `not_found`) with no notice, because nothing that was the user's work was dropped. |
+| A level deleted on one device while the other studies or finishes it | Whichever arrives first wins. A deletion after the finish is rejected as `not_active` when the finish cleared the quiz (no notice: the level is in the Trash either way) and applies when the finish reset it. A finish or grade after the deletion is rejected as `not_active`; the rebase tells a deleted level from a finished one by the attempt row (a deleted quiz has none for its attempt) and says "Level N was deleted on another device. 12 answers from this device weren't kept." |
+| A level deleted on one device while the other finishes the deepest level | Both apply, in arrival order, since neither names the other's quiz: the deletion moves the levels below it up one, and the finish works on whatever level its quiz holds by then. A `finish` on a level that is no longer the deepest is `not_deepest` as for a restore. |
 | A cascade purged on one device while the other, offline throughout, kept studying it | The tombstone wins. The other device's operations on it are rejected as `not_found` and dropped, the tombstone removes the cascade with its question keys and answers, and the notice reads "This cascade was deleted, on another device or by the Trash's retention period. 200 answers from this device weren't kept.", with no Restore hint, since there is nothing to restore. |
 | The same quiz finished on one device and a run of it finished on another | Whichever arrives first wins. A `finish` after a `finish_segment` is rejected because the quiz is no longer the deepest level; a `finish_segment` after a `finish` is rejected because its attempt is out of date. The loser's dependent operations are dropped. |
 | A quiz restored on one device while the other finishes the deepest level | Whichever arrives first wins. If the restore lands first, the `finish` is rejected because its quiz is no longer the deepest level. If the finish lands first, the restore still applies, on top of the new deepest level. |
@@ -3074,7 +3100,8 @@ device or by the Trash's retention period."; `invalid` and `error` as under
 them, whether because this device sent none or because the one it sent was
 applied, the
 first sentence follows the grades' reason: `stale_attempt` or `not_active`
-"Level N was finished on another device."; `stale` "Level N was also answered
+"Level N was finished on another device.", or for `not_active` on a
+[deleted level](#deleting-a-level) "Level N was deleted on another device."; `stale` "Level N was also answered
 on another device."; `error` "Level N's answers could not be saved on the
 server."; `trashed` and `not_found` the cascade sentences above, the latter only
 in the deletion case the paragraph below sets out.
@@ -3215,11 +3242,19 @@ of divergence (see [Monitoring](#deployment-and-operations)).
 
 ## Schema
 
-There is a single migration, `backend/migrations/0001_initial.sql`, run by SQLx
-at startup (SQLx creates its own `_sqlx_migrations` table). It is edited in
-place until the first deployment, and each edit is logged in
-`docs/migration-edits.md`. From the first `terraform apply` on, migrations
+The first migration, `backend/migrations/0001_initial.sql`, is run by SQLx
+at startup (SQLx creates its own `_sqlx_migrations` table). It was edited in
+place until the first deployment, each edit logged in
+`docs/migration-edits.md`, and is frozen now that Acrodont is live. From the
+first `terraform apply` on, migrations
 are **append-only and additive**, with no "until the real launch" exception.
+Since then: `0002_trash_quiz.sql` adds `trash_quiz` to `sync_op_type`
+([Deleting a level](#deleting-a-level)). That value ships with the code that
+writes it, in one release, because nothing can misread it: the server writes it
+only into `sync_operations`, every read of `op_type` casts it to text, and an
+older server rejects an operation type it does not know as `invalid` before it
+records anything, so a device ahead of a rolled-back server only loses its
+deletion.
 Birdtest kept editing its first migration after going live, which cost it
 production resets, deleted backups and every user re-registering.
 - **Numbered files**, never editing or removing an applied one.
@@ -3293,6 +3328,7 @@ CREATE TYPE sync_op_type AS ENUM (
     'trash_cascade', 'restore_cascade', 'purge_quiz', 'purge_cascade',
     'set_preferences', 'set_bindings', 'set_cascade_options', 'set_quiz_options'
 );
+-- 0002_trash_quiz.sql: ALTER TYPE sync_op_type ADD VALUE 'trash_quiz'.
 
 CREATE TYPE sync_op_status AS ENUM ('applied', 'rejected');
 

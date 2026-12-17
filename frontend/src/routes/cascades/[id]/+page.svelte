@@ -440,6 +440,22 @@
 		await goto('/cascades');
 	}
 
+	/** Deleting a level (PLAN.md § Deleting a level): to the Trash, the levels below it up one. */
+	async function deleteLevel(r: LevelRow) {
+		if (!db) return;
+		const days = (await getMeta(db, 'server')).trash_retention_days;
+		const below = rows.filter((x) => x.level > r.level).length;
+		const moves = below === 0 ? '' : below === 1 ? ' The level below it moves up one.' : ` The ${below} levels below it move up one.`;
+		const ok = await confirmAction({
+			title: `Delete Level ${r.level}?`,
+			body: `Its ${r.size.toLocaleString()} ${r.size === 1 ? 'question goes' : 'questions go'} to the Trash, where you can restore the level for ${days} days.${moves}`,
+			action: 'Delete level',
+			destructive: true
+		});
+		if (!ok) return;
+		await write({ type: 'trash_quiz', quiz_id: r.quiz.id });
+	}
+
 	let starting = $state<{ stage: 'server' | 'device'; progress: number; count: number | null } | null>(null);
 
 	async function startOver() {
@@ -782,7 +798,7 @@
 						<p class="text-sm text-muted-foreground">
 							A level clears when a pass ends with at least <span class="font-medium text-foreground">{c.clear_threshold}%</span> correct.
 						</p>
-						<div class="overflow-x-auto"><CascadeLadder {rows} onExport={(r) => goto(`/cascades/${id}/export?quiz=${r.quiz.id}`)} /></div>
+						<div class="overflow-x-auto"><CascadeLadder {rows} onExport={(r) => goto(`/cascades/${id}/export?quiz=${r.quiz.id}`)} onDelete={deleteLevel} /></div>
 						<SettingRow label="Clear threshold (%)" info={INFO.clear_threshold} for="cascade-threshold" hint="For every level, the pass in progress included">
 							<input
 								id="cascade-threshold"

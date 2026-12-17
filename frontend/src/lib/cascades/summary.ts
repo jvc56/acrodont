@@ -123,7 +123,7 @@ export interface TrashEntry {
 	id: string;
 	cascade: CascadeRow;
 	quiz?: QuizRow;
-	/** The final score, and whether it cleared or was replaced. */
+	/** The final score, and whether it cleared or was replaced; a deleted level has no score and `deleted`. */
 	score: number | null;
 	outcome: string | null;
 	/** When it will be purged; null while the date is provisional ("deleted forever 30 days after this syncs"). */
@@ -168,14 +168,17 @@ export async function trashGroups(db: UserDb): Promise<TrashGroup[]> {
 			if (q.status !== 'cleared') continue;
 			const bq = await t.objectStore('quizzes').get(q.id);
 			const provisional = !bq?.cleared_at;
+			// A finished quiz's last attempt is the one it finished on; a deleted
+			// level has none for its attempt (PLAN.md § Deleting a level).
 			const last = (await view.attemptsOf(t, q.id)).at(-1);
+			const finished = last && last.attempt === q.attempt ? last : null;
 			entries.push({
 				kind: 'quiz',
 				id: q.id,
 				cascade: c,
 				quiz: q,
-				score: last ? percent(last.correct_count, last.question_count) : null,
-				outcome: last?.outcome ?? null,
+				score: finished ? percent(finished.correct_count, finished.question_count) : null,
+				outcome: finished ? finished.outcome : 'deleted',
 				purgesAt: provisional || trashed ? null : plus(q.cleared_at!, days),
 				provisional: provisional && !trashed
 			});

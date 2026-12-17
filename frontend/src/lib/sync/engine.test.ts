@@ -687,6 +687,36 @@ describe('the rebase, continued', () => {
 		expect(texts(a)).toEqual(['Level 1 was finished on another device. 2 answers from this device weren’t kept.']);
 	});
 
+	it('a level deleted here moves the deeper levels up, and the server agrees', async () => {
+		const { a } = await setup();
+		await a.play(Q1, 'CCMMM');
+		const { newId: l2 } = await a.finish(Q1);
+		await a.play(l2, 'CMM');
+		const { newId: l3 } = await a.finish(l2);
+		await a.apply({ type: 'trash_quiz', quiz_id: l2 });
+		expect((await a.quiz(l2))!.status).toBe('cleared');
+		expect((await a.quiz(l3))!.level).toBe(2);
+		await a.sync();
+		expect(texts(a)).toEqual([]);
+		expect((await a.db.get('quizzes', l2))!.status).toBe('cleared');
+		expect((await a.db.get('quizzes', l2))!.level).toBe(2);
+		expect((await a.db.get('quizzes', l3))!.level).toBe(2);
+		expect((await a.db.get('cascades', C1))!.depth).toBe(2);
+	});
+
+	it('grades on a level another device deleted say it was deleted there', async () => {
+		const { server, a } = await setup();
+		await a.play(Q1, 'CCMMM');
+		const { newId: l2 } = await a.finish(Q1);
+		await a.sync();
+		remote(server, [{ type: 'trash_quiz', quiz_id: l2 }]);
+		await a.play(l2, 'CC');
+		await a.sync();
+		expect(texts(a)).toEqual(['Level 2 was deleted on another device. 2 answers from this device weren’t kept.']);
+		expect((await a.quiz(l2))!.status).toBe('cleared');
+		expect((await a.db.get('cascades', C1))!.depth).toBe(1);
+	});
+
 	it('not_found on a purged cascade says it was deleted; not_found for a question the server’s level lacks says it came out differently', async () => {
 		const { server, a } = await setup();
 		const b = await second(server);

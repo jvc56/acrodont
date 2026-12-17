@@ -21,6 +21,7 @@ import {
 	outcomeOf,
 	Rejected,
 	restoreQuiz,
+	trashQuiz,
 	type CascadeState,
 	type Grade,
 	type NewQuiz,
@@ -73,6 +74,7 @@ export type NewOp =
 	| { type: 'restore_quiz'; quiz_id: string; shuffle_seed: string }
 	| { type: 'trash_cascade' | 'restore_cascade' | 'purge_cascade'; cascade_id: string }
 	| { type: 'purge_quiz'; quiz_id: string }
+	| { type: 'trash_quiz'; quiz_id: string }
 	| {
 			type: 'set_cascade_options';
 			cascade_id: string;
@@ -459,6 +461,19 @@ export async function applyOp(tx: RwTx, op: WireOp, ctx: ApplyCtx): Promise<Loca
 				new_quiz_questions_hash: q.questions_hash
 			};
 		}
+		case 'trash_quiz': {
+			// Deleting a level (PLAN.md § Deleting a level): to the Trash at the
+			// level it held, every deeper level up one.
+			const { q, c } = await loadQuiz(tx, op.quiz_id as string);
+			const cs = cascadeState(c);
+			trashQuiz(cs, quizState(q));
+			for (const o of await view.quizzesOf(tx, c.id)) {
+				if (o.id !== q.id && o.status === 'active' && o.level > q.level) await putQuiz(tx, { ...o, level: o.level - 1 });
+			}
+			await putQuiz(tx, { ...q, status: 'cleared', cleared_at: ctx.now });
+			await putCascade(tx, c, cs);
+			return { cascade_id: c.id, level: q.level };
+		}
 		case 'trash_cascade': {
 			const c = await loadCascade(tx, op.cascade_id as string);
 			if (c.trashed_at !== null) throw new Rejected('trashed');
@@ -477,6 +492,9 @@ export async function applyOp(tx: RwTx, op: WireOp, ctx: ApplyCtx): Promise<Loca
 			if (c.trashed_at !== null) throw new Rejected('trashed');
 			if (q.status === 'active') throw new Rejected('not_cleared');
 			await putQuiz(tx, { ...q, deleted: true });
+			// A purged deleted level's child forgets it, as the server's
+			// ON DELETE SET NULL does.
+			for (const o of await view.quizzesOf(tx, c.id)) if (o.origin_quiz_id === q.id) await putQuiz(tx, { ...o, origin_quiz_id: null });
 			return { cascade_id: c.id };
 		}
 		case 'purge_cascade': {

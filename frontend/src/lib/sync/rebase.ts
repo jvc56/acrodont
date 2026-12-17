@@ -396,12 +396,24 @@ async function rebaseCascade(db: UserDb, st: PullState, C: string, work: Cascade
 	const quizIds = new Set((await tx.objectStore('quizzes').index('cascade_id').getAllKeys(C)) as string[]);
 	const serverQuizzes = new Map<string, QuizRow>();
 	for (const q of await tx.objectStore('quizzes').index('cascade_id').getAll(C)) serverQuizzes.set(q.id, q);
+	// A level deleted rather than finished: in the Trash with no attempt row for
+	// its attempt. Asked only of the quizzes a `not_active` named, since one
+	// segmented attempt can leave tens of thousands of cleared quizzes.
+	const deleted = new Set<string>();
+	for (const s of settled) {
+		const id = s.entry.op.quiz_id as string | undefined;
+		const q = id === undefined || s.reason !== 'not_active' ? undefined : serverQuizzes.get(id);
+		if (q && q.status === 'cleared' && !deleted.has(q.id) && !(await tx.objectStore('quiz_attempts').getKey([q.id, q.attempt]))) {
+			deleted.add(q.id);
+		}
+	}
 	await tx.done;
 
 	out.notices.push(
 		...noticesFor(C, settled, {
 			cascadeGone: gone,
 			quizExists: (id) => quizIds.has(id),
+			deleted: (id) => deleted.has(id),
 			passedRun: (e) => {
 				const q = serverQuizzes.get(e.op.quiz_id as string);
 				return !!q && q.attempt === (e.op.attempt as number) && q.cursor >= (e.op.segment_end as number);

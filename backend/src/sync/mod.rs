@@ -64,12 +64,13 @@ pub struct IncomingOp {
     pub body: Value,
 }
 
-pub const OP_TYPES: [&str; 13] = [
+pub const OP_TYPES: [&str; 14] = [
     "grade",
     "move_cursor",
     "finish",
     "finish_segment",
     "restore_quiz",
+    "trash_quiz",
     "trash_cascade",
     "restore_cascade",
     "purge_quiz",

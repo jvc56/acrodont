@@ -428,6 +428,18 @@ pub fn finish_segment(c: &mut CascadeState, q: &QuizState, run_misses: Vec<u32>,
     SegmentResult::Drilled(n)
 }
 
+/// Deleting a level (PLAN.md § Deleting a level): any level but the Source
+/// quiz goes to the Trash, as a cleared quiz does, at the level it held. The
+/// caller moves every deeper active level up one; the depth drops by one.
+pub fn trash_quiz(c: &mut CascadeState, q: &QuizState) -> Result<(), Reason> {
+    check_live(c, q)?;
+    if q.level == 1 {
+        return Err(Reason::Invalid);
+    }
+    c.depth -= 1;
+    Ok(())
+}
+
 /// Restoring a cleared quiz: the new deepest level, attempt + 1, shuffled
 /// with the seed unmodified, options copied afresh from the cascade (only
 /// alphabetical order for a chain). A trashed cascade comes back with it.

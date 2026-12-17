@@ -17,6 +17,7 @@ import {
 	outcomeOf,
 	Rejected,
 	restoreQuiz,
+	trashQuiz,
 	type CascadeState,
 	type Grade,
 	type NewQuiz,
@@ -49,6 +50,7 @@ export type Op =
 			new_quiz_id: string;
 	  }
 	| { type: 'restore_quiz'; quiz: string; shuffle_seed: bigint }
+	| { type: 'trash_quiz'; quiz: string }
 	| { type: 'trash_cascade' }
 	| { type: 'restore_cascade' }
 	| { type: 'purge_quiz'; quiz: string }
@@ -281,6 +283,13 @@ export class SimCascade {
 				q.state.active = true;
 				return { new_quiz_question_count: q.state.question_count, new_quiz_questions_hash: questionsHash(q.questions) };
 			}
+			case 'trash_quiz': {
+				const q = this.quiz(op.quiz);
+				trashQuiz(this.state, q.state);
+				for (const o of this.quizzes.values()) if (o.state.active && o.state.level > q.state.level) o.state.level -= 1;
+				q.state.active = false;
+				return {};
+			}
 			case 'trash_cascade':
 				if (this.purged) throw new Rejected('not_found');
 				if (this.state.trashed) throw new Rejected('trashed');
@@ -297,6 +306,9 @@ export class SimCascade {
 				if (q.state.active) throw new Rejected('not_cleared');
 				this.quizzes.delete(q.id);
 				this.purgedQuizzes.add(q.id);
+				// A purged deleted level's child forgets it, as the server's
+				// ON DELETE SET NULL does.
+				for (const o of this.quizzes.values()) if (o.origin_quiz_id === q.id) o.origin_quiz_id = null;
 				return {};
 			}
 			case 'purge_cascade':
