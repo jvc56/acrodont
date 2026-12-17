@@ -31,12 +31,15 @@ export interface NoticeContext {
 	quizExists: (quizId: string) => boolean;
 	/** A `bad_segment` whose cause was that its end is not past the server's cursor. */
 	passedRun: (entry: OutboxEntry) => boolean;
+	/** The quiz is in the server's Trash because its level was deleted, not finished. */
+	deleted?: (quizId: string) => boolean;
 }
 
 const RESULT_BEARING = new Set(['finish', 'finish_segment', 'restore_quiz']);
 
 const TRASHED = 'This cascade was moved to the Trash on another device.';
 const DELETED = 'This cascade was deleted, on another device or by the Trash’s retention period.';
+const deletedLevel = (n: number) => `Level ${n} was deleted on another device.`;
 const differently = (n: number) =>
 	`Level ${n} came out differently on the server because of changes made on another device.`;
 
@@ -54,8 +57,10 @@ function levelSentence(op: OutboxEntry, reason: string, ctx: NoticeContext): str
 		}
 	}
 	switch (reason) {
-		case 'stale_attempt':
 		case 'not_active':
+			if (ctx.deleted?.(op.op.quiz_id as string)) return deletedLevel(n);
+			return `Level ${n} was finished on another device.`;
+		case 'stale_attempt':
 			return `Level ${n} was finished on another device.`;
 		case 'not_deepest':
 			return `Another level was added below Level ${n} on another device. Finish it first.`;
@@ -82,8 +87,10 @@ function levelSentence(op: OutboxEntry, reason: string, ctx: NoticeContext): str
 function gradeSentence(op: OutboxEntry, reason: string, ctx: NoticeContext): string | null {
 	const n = op.local?.level ?? 1;
 	switch (reason) {
-		case 'stale_attempt':
 		case 'not_active':
+			if (ctx.deleted?.(op.op.quiz_id as string)) return deletedLevel(n);
+			return `Level ${n} was finished on another device.`;
+		case 'stale_attempt':
 			return `Level ${n} was finished on another device.`;
 		case 'stale':
 			return `Level ${n} was also answered on another device.`;
@@ -169,7 +176,7 @@ export function noticesFor(cascadeId: string, settled: Settled[], ctx: NoticeCon
 	// Pass 2: the grades.
 	for (const s of ordered) {
 		const op = s.entry.op;
-		if (s.status === 'applied' || op.type !== 'grade') continue; // cursor moves, options, trash, restore and purge never make a notice
+		if (s.status === 'applied' || op.type !== 'grade') continue; // cursor moves, options, trash (a level's too), restore and purge never make a notice
 		const reason = s.reason ?? 'error';
 		const owner = owners.find((o) => dependsOn(o, s.entry));
 		if (owner) {

@@ -16,7 +16,7 @@ Cited algorithms:
   n as an integer with '.' d digits from the right, zero-padded; '-' when
   v < 0 and n > 0; never '+', on screen or in exports.
 - The cascade rules: PLAN.md § Cascade Rules, § Rule implementation,
-  § Operations (the conditions and rejection reasons).
+  § Operations (the conditions and rejection reasons), § Deleting a level.
 """
 
 import math
@@ -350,6 +350,19 @@ class Cascade:
         q.reset(int(op["shuffle_seed"]))
         return {"new_quiz_question_count": len(q.idx), "new_quiz_questions_hash": str(questions_hash(q.idx))}
 
+    def op_trash_quiz(self, op):
+        """Deleting a level: the quiz goes to the Trash as a cleared one does, at
+        the level it held, and every deeper level moves up one."""
+        q = self.live_quiz(op["quiz"])
+        if q.level == 1:
+            raise Rejected("invalid")  # the Source quiz is never trashed
+        q.status = "cleared"
+        for other in self.quizzes.values():
+            if other.status == "active" and other.level > q.level:
+                other.level -= 1
+        self.depth -= 1
+        return {}
+
     def op_trash_cascade(self, op):
         if self.purged:
             raise Rejected("not_found")
@@ -374,6 +387,12 @@ class Cascade:
             raise Rejected("not_cleared")
         del self.quizzes[q.id]
         self.purged_quizzes.add(q.id)
+        # A deleted level can be purged while the level below it, which
+        # descended from it, lives on: like the server's foreign key (ON DELETE
+        # SET NULL), the child forgets where it came from.
+        for other in self.quizzes.values():
+            if other.origin_quiz_id == q.id:
+                other.origin_quiz_id = None
         return {}
 
     def op_purge_cascade(self, op):

@@ -7,8 +7,10 @@
 	// the cascade shows it), front hooks, the word with its inner-hook dots,
 	// back hooks, and its definition, which the cascade can put centred under
 	// the word instead (and a narrow screen always does). The word is in the
-	// middle of the row whatever sits either side; each hook column is as wide
-	// as its widest hooks and no wider; the definition takes the room that is
+	// middle of the row whatever sits either side, and never moves for its
+	// hooks, which would give them away: the two sides are always equally wide.
+	// Each hook column is as wide as its widest hooks where its side has the
+	// room; the definition takes the room that is
 	// left, up to the definition width setting, which also limits a definition
 	// under its word. The hooks sit close to the word, in its colour, and
 	// further from the probability order and the definition, so they read as
@@ -17,10 +19,8 @@
 	// the word and the definition are centred on each other however many
 	// lines the definition wraps to; a short part of
 	// speech ("[n -S]") is never split. Hooks wider than their half of the row
-	// move the word aside just enough; where even that would make the player
-	// shrink the answer by more than a little, the player sets data-hooks-wrap
-	// on the rows and the hooks wrap between letters instead, each side taking
-	// the room the other leaves (PLAN.md § Answers).
+	// wrap between letters inside it, in lines of even length; nothing moves or
+	// shrinks for them (PLAN.md § Answers).
 	// Unfound words are highlighted after a typed-mode reveal; before it, only the
 	// words typed so far show, bare: no hooks, inner hooks or definitions, which
 	// would give hints. The words and a leave value are drawn in the answer font
@@ -196,8 +196,8 @@
 {/if}
 
 <style>
-	/* Left of the word | the word | right of the word: the outer two share what is left equally, so the word is in the middle,
-	   unless one side's hooks need more than half: that side is then as wide as its hooks, and the word moves aside.
+	/* Left of the word | the word | right of the word: the outer two always share what is left equally, so the word is in the
+	   middle whatever its hooks, which never move it (that would give them away); hooks wider than their half wrap in it.
 	   A row's cells are centred on each other: the smaller probability order and hooks on the word, and
 	   the word on its definition, however tall that is.
 	   The hooks are close to the word and further from what is beyond them. The word's cell already has
@@ -206,12 +206,13 @@
 	.rows {
 		display: grid;
 		width: 100%;
-		grid-template-columns: minmax(min-content, 1fr) auto minmax(min-content, 1fr);
+		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
 		align-items: center;
 		column-gap: calc(0.25rem * var(--fit, 1));
 	}
 	.left {
 		grid-column: 1;
+		min-width: 0;
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: center;
@@ -220,27 +221,15 @@
 	.left.with-probability {
 		column-gap: calc(1.25rem * var(--fit, 1));
 	}
-	/* Hooks too long to step aside for (the player's fit decides): each side as wide as its hooks
-	   when there is room and what the other leaves when there is not, and the hooks wrap between
-	   letters, in lines of even length. Nothing shrinks for them. */
-	.rows:global([data-hooks-wrap]) {
-		grid-template-columns: minmax(0, max-content) auto minmax(0, max-content);
-		justify-content: center;
-	}
-	.rows:global([data-hooks-wrap]) .left,
-	.rows:global([data-hooks-wrap]) .hooks {
+	/* Hooks wider than their half wrap between letters, in lines of even length. Nothing shrinks for them. */
+	.hooks {
 		min-width: 0;
-	}
-	.rows:global([data-hooks-wrap]) .hooks {
 		word-break: break-all;
 		text-wrap: balance;
 		line-height: 1.05;
 	}
-	.rows:global([data-hooks-wrap]) .hooks[data-hooks='front'] {
+	.hooks[data-hooks='front'] {
 		text-align: right;
-	}
-	.rows:global([data-hooks-wrap]) .sizer {
-		display: none;
 	}
 	.word {
 		grid-column: 2;
@@ -263,12 +252,13 @@
 	.line {
 		display: block;
 	}
-	/* The other rows' hooks, taking width and nothing else. */
+	/* The other rows' hooks, taking width and nothing else: as wide as the widest where the side has
+	   the room, and wrapping as the hooks do where it has not. */
 	.sizer {
 		height: 0;
 		overflow: hidden;
 		visibility: hidden;
-		white-space: pre;
+		white-space: pre-wrap;
 	}
 	.sizer::before {
 		content: attr(data-sizes);

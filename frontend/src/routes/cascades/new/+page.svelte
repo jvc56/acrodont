@@ -100,6 +100,20 @@
 	);
 	onDestroy(() => scheduler.dispose());
 
+	/**
+	 * Enter in a filter's field searches at once and selects the field's text,
+	 * as Zyzzyva's Search does, so the next search is typed straight over it.
+	 * Word lists are textareas, where Enter is a new line.
+	 */
+	function searchFromField(e: KeyboardEvent) {
+		const t = e.target;
+		if (e.key !== 'Enter' || e.isComposing || !(t instanceof HTMLInputElement)) return;
+		if (t.type === 'checkbox' || t.type === 'radio') return;
+		e.preventDefault();
+		scheduler.previewNow();
+		t.select();
+	}
+
 	onMount(async () => {
 		if (session.userId) {
 			const db = await userDb(session.userId, session.username);
@@ -330,7 +344,8 @@
 				</select>
 			</div>
 
-			<div class="grid gap-2">
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<div class="grid gap-2" onkeydown={searchFromField}>
 				<div class="flex items-center justify-between">
 					<h2 class="font-medium">Filters</h2>
 					<div class="flex gap-2">
