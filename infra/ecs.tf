@@ -112,6 +112,10 @@ resource "aws_ecs_task_definition" "app" {
       environment = [
         { name = "BACKEND_UPSTREAM", value = "127.0.0.1:8080" },
         { name = "REAL_IP_FROM", value = var.vpc_cidr },
+        # The shared load balancer's VPC (shared_alb.tf), whose addresses
+        # send requests too once it serves the site; 127.0.0.1 (trusting
+        # nothing new) without it.
+        { name = "REAL_IP_FROM_PEER", value = var.shared_alb == null ? "127.0.0.1" : var.shared_alb.vpc_cidr },
         { name = "HSTS", value = "max-age=31536000" },
       ]
       portMappings     = [{ containerPort = 80, protocol = "tcp" }]
@@ -158,13 +162,19 @@ resource "aws_ecs_service" "app" {
     assign_public_ip = local.task_network.assign_public_ip
   }
 
-  load_balancer {
-    target_group_arn = aws_lb_target_group.web.arn
-    container_name   = "nginx"
-    container_port   = 80
+  # This stack's target group while it has a load balancer, and the shared
+  # one's (shared_alb.tf): both while the site moves, so either load balancer
+  # serves whichever DNS answer a client has.
+  dynamic "load_balancer" {
+    for_each = local.target_group_arns
+    content {
+      target_group_arn = load_balancer.value
+      container_name   = "nginx"
+      container_port   = 80
+    }
   }
 
-  depends_on = [aws_lb_listener.https, aws_ecs_cluster_capacity_providers.main]
+  depends_on = [aws_lb_listener.https, aws_lb_listener_rule.shared, aws_ecs_cluster_capacity_providers.main]
 }
 
 # A deployment the circuit breaker rolled back. Terraform's state still names

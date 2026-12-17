@@ -24,10 +24,11 @@ server {
     root /usr/share/nginx/html;
     access_log /var/log/nginx/access.log acrodont;
 
-    # Longer than the ALB's idle_timeout (infra/alb.tf: 120 s). At the image's
-    # 65 s Nginx closed pooled connections the ALB still thought open, and a
-    # request sent on one as it closed was answered 502.
-    keepalive_timeout 130s;
+    # Longer than the ALB's idle_timeout -- infra/alb.tf: 120 s for this
+    # stack's own, 300 s for the shared one birdtest runs (shared_alb.tf). At
+    # the image's 65 s Nginx closed pooled connections the ALB still thought
+    # open, and a request sent on one as it closed was answered 502.
+    keepalive_timeout 310s;
 
     # A redirect names no host or scheme (behind the ALB an absolute one said
     # http://localhost/…), and no version in the Server header.
@@ -35,8 +36,11 @@ server {
     server_tokens off;
 
     # The client address: the ALB's in production, the peer locally. The
-    # backend reads exactly one hop (TRUSTED_PROXY_HOPS=1).
+    # backend reads exactly one hop (TRUSTED_PROXY_HOPS=1). REAL_IP_FROM_PEER
+    # is the shared load balancer's VPC (infra/shared_alb.tf), whose nodes
+    # send requests from there; 127.0.0.1 when there is none.
     set_real_ip_from ${REAL_IP_FROM};
+    set_real_ip_from ${REAL_IP_FROM_PEER};
     real_ip_header X-Forwarded-For;
     real_ip_recursive on;
 

@@ -36,4 +36,5 @@ COPY docker/acrodont-headers.inc /etc/nginx/conf.d/acrodont-headers.inc
 COPY --from=build /src/frontend/build /usr/share/nginx/html
 ENV BACKEND_UPSTREAM=backend:8080 \
     REAL_IP_FROM=127.0.0.1 \
+    REAL_IP_FROM_PEER=127.0.0.1 \
     HSTS=""

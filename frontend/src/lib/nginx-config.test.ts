@@ -33,10 +33,17 @@ function seconds(source: string, re: RegExp): number {
 }
 
 describe('docker/nginx.conf.template', () => {
-	it('keeps connections open longer than the ALB does, or the ALB reuses closed ones and answers 502', () => {
+	it('keeps connections open longer than either ALB does, or the ALB reuses closed ones and answers 502', () => {
 		const keepalive = seconds(conf, /^\s*keepalive_timeout\s+(\d+)s;/m);
-		const idle = seconds(alb, /^\s*idle_timeout\s*=\s*(\d+)/m);
-		expect(keepalive).toBeGreaterThan(idle);
+		// This stack's own (idle_timeout) and the shared one's (shared_alb_idle_timeout).
+		const idles = [...alb.matchAll(/^\s*(?:shared_alb_)?idle_timeout\s*=\s*(\d+)/gm)].map((m) => Number(m[1]));
+		expect(idles).toHaveLength(2);
+		for (const idle of idles) expect(keepalive).toBeGreaterThan(idle);
+	});
+
+	it('trusts the forwarded address from the shared load balancer\'s VPC as well as its own', () => {
+		expect(conf).toMatch(/^\s*set_real_ip_from \$\{REAL_IP_FROM\};/m);
+		expect(conf).toMatch(/^\s*set_real_ip_from \$\{REAL_IP_FROM_PEER\};/m);
 	});
 
 	it('never caches a missing chunk as immutable, and never answers one with index.html', () => {

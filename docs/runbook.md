@@ -343,6 +343,65 @@ aws ecs deregister-task-definition --task-definition acrodont:REVISION
 The ops, backup and drill task definitions are not kept this way: nothing
 rolls back to them. `terraform destroy` leaves the app revisions behind.
 
+## Moving to the shared load balancer
+
+The site can be served by birdtest's load balancer instead of its own
+(`infra/shared_alb.tf`), which saves the load balancer and its two public
+addresses, about $24 a month. The tasks stay in this VPC; birdtest's stack
+peers the two VPCs, and this one registers the tasks in a target group in
+birdtest's VPC, across the peering. In order, each step a normal deploy:
+
+1. **This release first, on this stack's own load balancer alone.** Its Nginx
+   keeps connections 310 s (the shared load balancer's idle timeout is 300 s,
+   this one's 120 s) and trusts `X-Forwarded-For` from `REAL_IP_FROM_PEER`
+   too, which stays `127.0.0.1` until step 3.
+2. **birdtest names this VPC** (birdtest's RUNBOOK, "Serving another site from
+   the load balancer", step 1), and prints the value for step 3 (its step 2).
+3. **Both load balancers.** With birdtest's value:
+
+   ```bash
+   scripts/deploy.sh --set 'shared_alb={https_listener_arn="...",http_listener_arn="...",security_group_id="sg-...",vpc_id="vpc-...",vpc_cidr="10.20.0.0/16",peering_connection_id="pcx-...",dns_name="...",zone_id="..."}'
+   ```
+
+   The plan adds a target group in birdtest's VPC, this site's certificate on
+   its https listener, its rules (priority 1000 and up), the route back over
+   the peering and the tasks' ingress from its group, and gives the service a
+   second target group (a rolling deployment). The deploy's health wait now
+   watches the shared target group: the tasks registered across the peering
+   and passed its checks. If they never do, `--set shared_alb=null` takes it
+   all back out.
+4. **Check it through the shared load balancer**, before DNS moves:
+
+   ```bash
+   SITE=$(terraform -chdir=infra output -raw site_host)
+   SHARED=$(dig +short "$(terraform -chdir=infra output -raw shared_alb_dns_name)" | head -1)
+   curl -fsS --resolve "$SITE:443:$SHARED" "https://$SITE/health" && echo ok
+   curl -sI --resolve "www.$SITE:443:$SHARED" "https://www.$SITE/" | grep -i '^location'   # with redirect_www
+   ```
+
+5. **DNS.** In the domain's Route 53 zone, point the bare name's alias
+   record, and www's, at `shared_alb_dns_name` in zone `shared_alb_zone_id`
+   (`terraform -chdir=infra output`). Then wait until this stack's own load
+   balancer sees no requests (`RequestCount` for `app/acrodont/...`, an hour
+   is plenty: an alias answers with a 60-second TTL).
+6. **This stack's load balancer goes.** The plan gate refuses deleting a load
+   balancer, so it needs the override, and lists what goes: the load
+   balancer, its listeners, `acrodont-web` and its group. The alarms move to
+   the shared target group.
+
+   ```bash
+   ACRODONT_ALLOW_DESTRUCTIVE_PLAN=yes scripts/deploy.sh --set own_alb=false
+   ```
+
+To go back after step 6, `--set own_alb=true` makes a new load balancer,
+with a new DNS name: point the records at it (step 5 in reverse) before
+removing `shared_alb`.
+
+On the shared load balancer, `acrodont-api-5xx` counts the whole load
+balancer's own 5xx answers, birdtest's among them: the metric has no target
+group. `acrodont-app-5xx` and `acrodont-down` are this site's target group
+alone.
+
 ## Running SQL in production
 
 The database has no public address. SQL runs from an ops task inside the VPC:
@@ -428,6 +487,10 @@ holding at most 10 MB (`MAX_STORAGE_BYTES_PER_USER`). Approximate us-east-1 pric
 | RDS `db.t4g.micro`, 20 GiB gp3, 7-day point-in-time recovery | ~$14 |
 | Logs, alarms past the free ten, ECR, S3 backups, the master secret | ~$3 |
 | **Total** | **~$53** (~$67 with `use_fargate_spot=false`) |
+
+On birdtest's load balancer with `own_alb = false` ("Moving to the shared load
+balancer"), the load balancer row and two of the three addresses go: about
+$25 less, ~$28 in all.
 
 The domain's registration is extra. `monthly_budget_usd` defaults to 70.
 
