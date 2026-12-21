@@ -2074,7 +2074,10 @@ the eleven decisions behind it, are in `SEARCH_PLAN.md`.
   it. A row with nothing typed in it yet is unfinished rather than wrong and
   shows no error. Results follow the filters 150 ms after the last change,
   with the count and the time the search took; a row in error keeps the last
-  result, dimmed. **Clear** goes back to the one empty row.
+  result, dimmed. **Clear** goes back to the one empty row. **Enter** in a
+  filter's field searches at once, without the 150 ms wait, and selects the
+  field's text, as in the builder and Zyzzyva's Search, so the next search is
+  typed straight over it. In a word list, Enter is a new line.
 - **The list.** One row per word, laid out like an answer row: probability
   order, front hooks, the word with its inner-hook dots, back hooks,
   playability order (off by default) and definition, each optional. The order

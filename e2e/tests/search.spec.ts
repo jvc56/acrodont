@@ -72,6 +72,14 @@ test('Search lists the words that match, sorted and downloadable, and searches o
 		expect(kept).toEqual(['EN-FIX']);
 	}).toPass({ timeout: 30_000 });
 
+	// Enter searches at once and selects the pattern, so the next search is typed straight over it.
+	await pattern(page).press('Enter');
+	await expect(pattern(page)).toBeFocused();
+	expect(await pattern(page).evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd, el.value.length])).toEqual([0, 7, 7]);
+	await page.keyboard.type('aet');
+	await expect(pattern(page)).toHaveValue('aet');
+	await expect(count(page)).toContainText('4 words');
+
 	// Offline, the next search still runs: the search is on this device.
 	await context.setOffline(true);
 	await pattern(page).fill('aet');
