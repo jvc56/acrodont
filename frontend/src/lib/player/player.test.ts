@@ -5,7 +5,7 @@
 // played through as the player emits it.
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { storeCreated } from '$lib/local/created';
 import { openUserDb, type UserDb } from '$lib/local/db';
 import { initMeta } from '$lib/local/meta';
@@ -99,6 +99,32 @@ function player() {
 const ops = async () => (await db.getAll('outbox')).map((e) => e.op.type);
 
 describe('the player', () => {
+	it('keeps an answer shown while the same card is read again: the tiles landing, or the answer mode changing', async () => {
+		for (const again of ['tiles', 'mode'] as const) {
+			await db.clear('cascades');
+			await db.clear('quizzes');
+			await db.clear('quiz_questions');
+			await db.clear('distributions');
+			await cascade(3, { dist: again !== 'tiles' });
+			const p = player();
+			await p.load();
+			await new Promise((r) => setTimeout(r, 50)); // the background cache fill
+			if (again === 'tiles') await putDistribution();
+			// Space, pressed as the read of the card is under way.
+			let pressed: Promise<void> | null = null;
+			const get = db.get.bind(db);
+			const spy = vi.spyOn(db, 'get').mockImplementation(((store: 'cards', key: [string, number]) => {
+				if (store === 'cards' && !pressed) pressed = p.showNext();
+				return get(store, key);
+			}) as typeof db.get);
+			await (again === 'tiles' ? p.refreshCard() : p.modeChanged());
+			spy.mockRestore();
+			await pressed;
+			expect(pressed, again).not.toBeNull();
+			expect(p.v.card, again).toMatchObject({ pos: 0, revealed: true, grade: 'correct' });
+		}
+	});
+
 	it('Next shows the next card before its writes are saved, from the cards held in memory', async () => {
 		await cascade(5);
 		let saved = 0;
