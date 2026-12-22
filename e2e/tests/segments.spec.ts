@@ -54,11 +54,11 @@ test('segments and progression', async ({ page }) => {
 	// Segment 1 with two misses: they are drilled at once, as the segment's second pass. The
 	// Level row stays on Level 1, waiting at the next segment's first card, with the segment's grades.
 	expect(await playLevel(page, (i) => i < 2)).toBe('Segment 1 of 4 done, 2 missed. Now drilling them.');
-	// On a phone the bar shows the quiz being played: the drill, the segment's second pass.
+	// On a phone the bar shows the quiz being played: the drill, the segment's second pass, its name unseen.
 	await page.setViewportSize({ width: 360, height: 740 });
 	await expect
 		.poll(() => page.locator('[data-played-row]').evaluate((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()))
-		.toBe('Segment 1/4 · Pass 2 · 1 / 2 · 0 ✓ 0 ✗ Quiz status');
+		.toBe('Segment 1 of 4, Pass 2 · 1 / 2 · 0 ✓ 0 ✗ Quiz status');
 	await page.setViewportSize({ width: 1280, height: 720 });
 	await expect
 		.poll(bar)
@@ -70,14 +70,14 @@ test('segments and progression', async ({ page }) => {
 		.poll(bar)
 		.toEqual(['Level 1 of 1', 'Pass 1', '6 / 18 (27.78%)', '3 ✓ 2 ✗ (60.00%)', 'Segment 2 of 4', 'Pass 1', '1 / 5 (0.00%)', '0 ✓ 0 ✗']);
 	// On a phone the bar is one line, for the quiz being played (PLAN.md § Desktop layout): in a
-	// segment, the segment's figures, the share correct whole. Nothing runs off the bar, and a tap
+	// segment, the segment's figures, the share correct whole, and its name only for a screen reader. Nothing runs off the bar, and a tap
 	// opens the quiz status sheet: the level's figures in full, then the segment's. The resize swaps
 	// the desktop layout for the phone's, which renders the bar again, so each check is retried.
 	const line = page.locator('[data-played-row]');
 	const lineText = () => line.evaluate((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim());
 	for (const width of [360, 240]) {
 		await page.setViewportSize({ width, height: 740 });
-		await expect.poll(lineText).toBe('Segment 2/4 · 1 / 5 · 0 ✓ 0 ✗ Quiz status');
+		await expect.poll(lineText).toBe('Segment 2 of 4, 1 / 5 · 0 ✓ 0 ✗ Quiz status');
 		await expect(rows).toHaveCount(0);
 		await expect(async () => {
 			const [bar, footer] = await Promise.all([line, line.locator('xpath=ancestor::footer')].map((l) => l.boundingBox({ timeout: 1_000 })));
@@ -107,7 +107,7 @@ test('segments and progression', async ({ page }) => {
 	await expect(sheet.getByRole('button', { name: 'Hide the quiz status' })).toBeFocused();
 	await press(page, 'Space');
 	await expect(sheet).toHaveCount(0);
-	await expect.poll(lineText).toBe('Segment 2/4 · 1 / 5 · 0 ✓ 0 ✗ Quiz status');
+	await expect.poll(lineText).toBe('Segment 2 of 4, 1 / 5 · 0 ✓ 0 ✗ Quiz status');
 	await page.setViewportSize({ width: 1280, height: 720 });
 	// Previous refuses to go back into segment 1.
 	await press(page, 'Backspace');

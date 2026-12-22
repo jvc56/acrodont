@@ -40,10 +40,14 @@ for (const orientation of ['portrait', 'landscape'] as const) {
 		await login(page, username);
 		await page.goto(player);
 		await at(page, 1);
-		// The status bar, sync status included: on a phone held upright it is one line, its names short,
+		// The status bar, sync status included: on a phone held upright it is one line of figures,
 		// and an everyday sync status is its dot, its word a tap away, floating above the bar.
 		const footer = page.locator('footer');
-		await expect(footer.getByText(orientation === 'portrait' ? 'Level 1/1' : 'Level 1 of 1', { exact: true })).toBeVisible();
+		// Held upright the line has no name: only a screen reader reads it there.
+		if (orientation === 'portrait') {
+			await expect(footer.getByText(/^Level/)).toHaveCount(1);
+			await expect(footer.getByText('Level 1 of 1,', { exact: true })).toHaveClass(/sr-only/);
+		} else await expect(footer.getByText('Level 1 of 1', { exact: true })).toBeVisible();
 		await expect(footer.getByRole('status')).toBeVisible();
 		if (orientation === 'portrait') {
 			const show = footer.getByRole('button', { name: 'Show the sync status' });

@@ -1377,13 +1377,14 @@ as the term of the data model and the API.
     Segment row's, then the sync status's dot and ⌃:
 
     ```
-    Level 2/3 · 37 / 250 · 30 ✓ 7 ✗ 81%
-    Segment 8/50 · 4 / 5 · 3 ✓ 1 ✗ 75%
-    Segment 8/50 · Pass 2 · 2 / 3 · 1 ✓ 0 ✗
+    37 / 250 · 30 ✓ 7 ✗ 81%
+    4 / 5 · 3 ✓ 1 ✗ 75%
+    Pass 2 · 2 / 3 · 1 ✓ 0 ✗
     ```
 
-    The name says `2/3` for `2 of 3`; the pass is shown only from pass 2 on,
-    beside the name, so a drill reads as the segment's second pass; the share
+    The line has no name ("Level 2 of 3", "Segment 8 of 50"): the sheet below
+    gives it, and only a screen reader reads it on the line. The pass is shown
+    only from pass 2 on, first, so a drill reads as the segment's second pass; the share
     graded is left out, as the progress line above the bar shows it (the
     level's, in a segment too); and the share correct is whole, rounded down
     from the counts, so it never reads as the threshold while it is still
@@ -1842,7 +1843,7 @@ three buttons. Nothing marks the columns' edges: the labels are enough.
 │                             │
 │ ↶Previous ✓⇄✗Toggle  Show ▸ │
 ├─────────────────────────────┤
-│Level 2/3 · 37 / 250 · 30 ✓ 7 ✗ 81% ⌃ ●│  status bar
+│ 37 / 250 · 30 ✓ 7 ✗ 81%          ⌃ ● │  status bar
 └─────────────────────────────┘
 ```
 
@@ -2073,7 +2074,10 @@ the eleven decisions behind it, are in `SEARCH_PLAN.md`.
   it. A row with nothing typed in it yet is unfinished rather than wrong and
   shows no error. Results follow the filters 150 ms after the last change,
   with the count and the time the search took; a row in error keeps the last
-  result, dimmed. **Clear** goes back to the one empty row.
+  result, dimmed. **Clear** goes back to the one empty row. **Enter** in a
+  filter's field searches at once, without the 150 ms wait, and selects the
+  field's text, as in the builder and Zyzzyva's Search, so the next search is
+  typed straight over it. In a word list, Enter is a new line.
 - **The list.** One row per word, laid out like an answer row: probability
   order, front hooks, the word with its inner-hook dots, back hooks,
   playability order (off by default) and definition, each optional. The order

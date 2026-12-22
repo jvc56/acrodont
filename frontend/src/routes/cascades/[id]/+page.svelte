@@ -1340,9 +1340,10 @@
 
 {#snippet phoneStatusBar()}
 	<!-- A phone's status bar (PLAN.md § Desktop layout): one line for the quiz being played,
-	     the level's figures or, in a segment, the segment's, with the drill's pass; a tap opens
-	     the quiz status sheet with every figure. Hidden, the figures and the progress line go
-	     and the line keeps its place, so the quiz area never moves. -->
+	     the level's figures or, in a segment, the segment's, with the pass from pass 2 on; no
+	     name, which the sheet gives (and a screen reader reads here). A tap opens the quiz
+	     status sheet with every figure. Hidden, the figures and the progress line go and the
+	     line keeps its place, so the quiz area never moves. -->
 	<footer class="shrink-0 border-t text-sm" class:border-transparent={dsp.status_bar_hidden} data-phone-bar>
 		<div class="h-0.5" class:bg-muted={!dsp.status_bar_hidden} aria-hidden="true">
 			{#if !dsp.status_bar_hidden}<div class="h-full bg-foreground/50" style={`width: ${progress}%`}></div>{/if}
@@ -1359,9 +1360,9 @@
 				{#if !dsp.status_bar_hidden && v?.quiz && v.cascade && levelQuiz}
 					<span class="flex min-w-0 flex-1 items-center gap-x-1.5 overflow-hidden whitespace-nowrap">
 						{#if segment}
-							<span class="font-medium">Segment {segment.segment}/{segment.total}</span>
-							{#if segment.pass > 1}<span class="text-muted-foreground">· Pass {segment.pass}</span>{/if}
-							<span class="text-muted-foreground" aria-hidden="true">·</span>
+							<span class="sr-only">Segment {segment.segment} of {segment.total},</span>
+							{#if segment.pass > 1}<span class="text-muted-foreground">Pass {segment.pass}</span>
+								<span class="text-muted-foreground" aria-hidden="true">·</span>{/if}
 							<span data-played-position>{segment.position} / {segment.length}</span>
 							<span class="text-muted-foreground" aria-hidden="true">·</span>
 							{#if foundCount}<span>{foundCount}</span>
@@ -1370,9 +1371,9 @@
 								{#if segmentCorrectPct !== null}<span class="text-muted-foreground">{wholePct(segment.correct, segment.missed)}</span>{/if}
 							{/if}
 						{:else}
-							<span class="font-medium">Level {levelQuiz.level}/{v.cascade.depth}</span>
-							{#if levelQuiz.attempt > 1}<span class="text-muted-foreground">· Pass {levelQuiz.attempt}</span>{/if}
-							<span class="text-muted-foreground" aria-hidden="true">·</span>
+							<span class="sr-only">Level {levelQuiz.level} of {v.cascade.depth},</span>
+							{#if levelQuiz.attempt > 1}<span class="text-muted-foreground">Pass {levelQuiz.attempt}</span>
+								<span class="text-muted-foreground" aria-hidden="true">·</span>{/if}
 							<span data-played-position>{levelPos + 1} / {levelQuiz.question_count}</span>
 							<span class="text-muted-foreground" aria-hidden="true">·</span>
 							{#if foundCount}<span>{foundCount}</span>

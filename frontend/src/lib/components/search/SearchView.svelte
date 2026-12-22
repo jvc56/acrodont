@@ -172,6 +172,8 @@
 	// Searching as the filters change, 150 ms after the last change.
 	let lastQuery = '';
 	let lastSort: Sort | null = null;
+	/** The search waiting out its 150 ms, which Enter runs at once. */
+	let pending: { t: ReturnType<typeof setTimeout>; run: () => void } | null = null;
 	$effect(() => {
 		const i = info;
 		const sort = searchState.sort;
@@ -193,13 +195,36 @@
 			return;
 		}
 		if (query === lastQuery) return;
-		const t = setTimeout(() => {
+		const run = () => {
+			pending = null;
 			lastQuery = query;
 			lastSort = sort;
 			void searchEngine.search(i.name, tree, sort);
-		}, 150);
-		return () => clearTimeout(t);
+		};
+		const t = setTimeout(run, 150);
+		pending = { t, run };
+		return () => {
+			clearTimeout(t);
+			if (pending?.run === run) pending = null;
+		};
 	});
+
+	/**
+	 * Enter in a filter's field searches at once and selects the field's text,
+	 * as the builder's and Zyzzyva's Search do, so the next search is typed
+	 * straight over it. Word lists are textareas, where Enter is a new line.
+	 */
+	function searchFromField(e: KeyboardEvent) {
+		const t = e.target;
+		if (e.key !== 'Enter' || e.isComposing || !(t instanceof HTMLInputElement)) return;
+		if (t.type === 'checkbox' || t.type === 'radio') return;
+		e.preventDefault();
+		if (pending) {
+			clearTimeout(pending.t);
+			pending.run();
+		}
+		t.select();
+	}
 
 	// Kept 300 ms after each change, for the next visit and a reload.
 	$effect(() => {
@@ -346,7 +371,8 @@
 	</div>
 	{#if status}<p class="text-sm {status.tone === 'error' ? 'text-destructive' : 'text-muted-foreground'}" role="status" data-search-status>{status.text}</p>{/if}
 
-	<div class="max-h-[45%] shrink-0 overflow-y-auto">
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="max-h-[45%] shrink-0 overflow-y-auto" onkeydown={searchFromField}>
 		<FilterGroup
 			group={searchState.root}
 			root={searchState.root}
