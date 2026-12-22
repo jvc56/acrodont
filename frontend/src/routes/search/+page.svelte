@@ -68,6 +68,6 @@
 <svelte:window onkeydown={onKey} />
 
 <!-- A fixed height under the header, so the list scrolls inside the page. -->
-<main class="mx-auto flex h-[calc(100dvh-4rem)] w-full max-w-6xl flex-col p-4 md:p-6">
+<main class="mx-auto flex h-[calc(100dvh-4rem)] w-full max-w-6xl flex-col px-4 pt-3 md:px-6 md:pt-6">
 	<SearchView cascadeLexicon={lexicon} onclose={from ? back : null} closeHint={searchTitle(bindings).replace(/^Search/, 'Back to the quiz')} {active} />
 </main>
