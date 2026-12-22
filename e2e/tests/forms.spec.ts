@@ -14,6 +14,8 @@ test('registering, confirming, a wrong password, a reset and Sign out everywhere
 	// Register, from the log-in page's link.
 	await page.goto('/login');
 	await page.getByRole('link', { name: 'Create an account' }).click();
+	// The log-in page has a Username too: filled before the page changes, it would go with that page.
+	await expect(page).toHaveURL(/\/register$/);
 	await page.getByLabel('Username').fill(username);
 	await page.getByLabel('Email').fill(email);
 	await page.getByLabel('Password').fill(PASSWORD);

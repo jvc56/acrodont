@@ -328,6 +328,7 @@ export class Player {
 
 	private async loadCard(pos: number) {
 		const idx = this.order[pos];
+		const shown = this.v.card;
 		let key = (await this.db.get('questions', [this.cascadeId, idx]))?.key ?? null;
 		let card = await this.db.get('cards', [this.cascadeId, idx]);
 		if ((key === null || !card) && this.opts.fetchCard) {
@@ -365,6 +366,13 @@ export class Player {
 			}
 		}
 		if (key !== null && card) this.cache.set(idx, { key, answer: card.answer, word: card.word ?? null });
+		// Show acts at once (canActNow), so it can show this same card's answer while
+		// it is read again here: the card keeps that, and takes only what was read.
+		const now = this.v.card;
+		if (now && now !== shown && now.pos === pos && now.idx === idx && now.revealed) {
+			this.v.card = { ...now, key: key ?? now.key, answer: card?.answer ?? now.answer, word: card?.word ?? now.word };
+			return this.emit();
+		}
 		this.present(pos, idx, key, card ? card.answer : null, card?.word ?? null);
 	}
 
@@ -894,7 +902,8 @@ export class Player {
 		if (!this.dist && this.v.cascade) {
 			await this.ensureDistribution(this.v.cascade);
 			const now = this.v.card;
-			if (this.dist && now?.idx === card.idx && !now.revealed && !now.typed) return this.serial(() => this.loadCard(card.pos));
+			const typed = this.v.cascade.quiz_type === 'anagram' && this.answer().answer_mode === 'typed';
+			if (typed && this.dist && now?.idx === card.idx && !now.revealed && !now.typed) return this.serial(() => this.loadCard(card.pos));
 		}
 		const key = (await this.db.get('questions', [this.cascadeId, card.idx]))?.key ?? null;
 		const row = await this.db.get('cards', [this.cascadeId, card.idx]);
