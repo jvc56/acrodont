@@ -56,6 +56,11 @@ Built as planned, with these differences:
   which finds the cascade itself; the player keeps what only the screen holds
   in a SvelteKit snapshot for the way back from there.
 
+- **One box** (2026-12-22). The page opened with the builder's whole form, and
+  on a phone its controls filled the fixed-height page and squeezed the list to
+  nothing. Now it is one box for letters to anagram, with the filters in a
+  sheet and everything else in a ⋯ menu; PLAN.md § Search page has it.
+
 ## The goal
 
 1. **A page called Search.** It has the New cascade page's lexicon select
@@ -376,7 +381,7 @@ These changes are in `lib/player/bindings.ts` unless noted:
 | `backend/src/catalog/routes.rs` | The two pack routes; pack sizes in `/api/lexicons` |
 | `backend/search-wasm/` (new crate) | The `wasm-bindgen` interface; sorting, row slices and TXT/CSV chunks for the list |
 | `frontend/src/lib/search/` | `worker.ts`, `client.ts` (a typed wrapper over the worker's messages), `packs.ts` (download, store, refresh), `state.svelte.ts` |
-| `frontend/src/lib/components/search/` | `SearchView.svelte`, `ResultList.svelte` (virtualized), `DownloadMenu.svelte` |
+| `frontend/src/lib/components/search/` | `SearchView.svelte`, `ResultList.svelte` (virtualized), `DownloadDialog.svelte` |
 | `frontend/src/routes/search/+page.svelte` | The standalone page |
 | `frontend/src/routes/cascades/[id]/+page.svelte` | The overlay, `searchOpen`, key gating, the ☰ item and the 🔍 button, `act()` exhaustive |
 | `frontend/src/lib/player/bindings.ts`, `ControlsEditor.svelte` | The `search` action, the merge in `normalizeBindings` |

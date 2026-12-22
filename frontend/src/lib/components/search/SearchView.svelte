@@ -1,7 +1,7 @@
 <script lang="ts">
-	// Search (PLAN.md § Search page): the builder's lexicon select and filter
-	// rows, listing the words that match instead of making a cascade, as
-	// Zyzzyva's Search tab does. It searches on this device, in a worker running
+	// Search (PLAN.md § Search page): one box for letters to anagram and the words
+	// it finds. The builder's filter rows are in a sheet behind the box's icon,
+	// and everything else is in the ⋯ menu. It searches on this device, in a worker running
 	// the server's own engine, so once a lexicon is here it works offline. The
 	// same view is the /search page and the player's Search (Q), and both show
 	// the one remembered search.
@@ -9,15 +9,22 @@
 	import { onMount, tick } from 'svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
+	import * as Popover from '$lib/components/ui/popover';
+	import * as Sheet from '$lib/components/ui/sheet';
+	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
+	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
+	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
+	import FiltersIcon from '@lucide/svelte/icons/sliders-horizontal';
+	import XIcon from '@lucide/svelte/icons/x';
 	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
 	import FilterGroup from '$lib/components/builder/FilterGroup.svelte';
+	import TilePalette from '$lib/components/builder/TilePalette.svelte';
 	import ResultList from './ResultList.svelte';
-	import DownloadMenu from './DownloadMenu.svelte';
+	import DownloadDialog from './DownloadDialog.svelte';
 	import { api, ApiError } from '$lib/api';
 	import { session } from '$lib/auth/session.svelte';
 	import { sendWithRetry } from '$lib/builder/create';
-	import { changeLexicon, changeQuizType, fromWire, nodeAt, rows, saveBlocker, toWire, type RowState } from '$lib/builder/form';
+	import { changeLexicon, changeQuizType, fromWire, newGroup, nodeAt, rows, saveBlocker, toWire, type RowState } from '$lib/builder/form';
 	import { parseTree, QUIZ_TYPE_LABELS, summaryName, type CeilingContext, type LexiconInfo, type QuizType } from '$lib/filters';
 	import { confirmAction } from '$lib/confirm.svelte';
 	import type { UserDb } from '$lib/local/db';
@@ -25,8 +32,9 @@
 	import { formatBytes } from '$lib/cascades/storage';
 	import { searchEngine } from '$lib/search/engine.svelte';
 	import { distributionFor, lexiconList } from '$lib/search/packs';
+	import { boxBlank } from '$lib/search/box';
 	import type { Sort } from '$lib/search/protocol';
-	import { handToBuilder, searchState } from '$lib/search/state.svelte';
+	import { handToBuilder, searchState, type Columns } from '$lib/search/state.svelte';
 	import { Distribution } from '$lib/tiles';
 
 	let {
@@ -45,6 +53,12 @@
 		active?: boolean;
 	} = $props();
 
+	const COLUMNS: [keyof Columns, string][] = [
+		['probability', 'Probability'],
+		['hooks', 'Hooks'],
+		['definition', 'Definitions'],
+		['playability', 'Playability']
+	];
 	const QUIZ: QuizType = 'definition';
 	const SORTS: [Sort, string][] = [
 		['alphagram', 'Alphagram'],
@@ -60,7 +74,11 @@
 	let dist = $state<Distribution | null>(null);
 	let distFor = '';
 	let loadError = $state<string | null>(null);
-	let root: HTMLElement | undefined = $state();
+	let boxInput: HTMLInputElement | undefined = $state();
+	let filtersOpen = $state(false);
+	let menuOpen = $state(false);
+	let columnsOpen = $state(false);
+	let downloadOpen = $state(false);
 
 	let info = $derived(lexicons.find((l) => l.name === searchState.lexicon));
 	let ctx = $derived<CeilingContext | null>(info && dist ? { quizType: QUIZ, lexicon: info, maxTileValue: dist.maxValue } : null);
@@ -123,10 +141,15 @@
 		db = d;
 	});
 
-	// Straight to typing whenever it is shown: the first box of the first row.
+	// Straight to typing whenever it is shown.
 	$effect(() => {
 		if (!active || !db) return;
-		void tick().then(() => root?.querySelector<HTMLInputElement>('[data-row-key] input:not([type=checkbox])')?.focus());
+		void tick().then(() => boxInput?.focus());
+	});
+
+	// Back on the quiz, nothing of Search's stays over it: these open outside its layer.
+	$effect(() => {
+		if (!active) filtersOpen = menuOpen = downloadOpen = saveOpen = loadOpen = false;
 	});
 
 	// Opened from a quiz of another lexicon, Search takes the quiz's.
@@ -155,11 +178,17 @@
 		);
 	});
 
-	/** Something to search for: until then a lexicon is only read back, never downloaded. */
+	/** Something to search for: until then nothing is, and a lexicon is only read back, never downloaded. */
 	let started = $derived([...rows(searchState.root)].some((r) => !blanks.has(r.key)));
+	let filterCount = $derived([...rows(searchState.filters)].length);
+	/** What keeps the filters from being searched, said on the page: the sheet that marks the row may be closed. */
+	let filterNote = $derived.by(() => {
+		if ([...errors.keys()].some((k) => k !== searchState.box.key)) return { text: 'Check your filters', tone: 'text-destructive' };
+		return [...rows(searchState.filters)].some((r) => blanks.has(r.key)) ? { text: 'A filter is unfinished', tone: 'text-foreground' } : null;
+	});
 
 	// The lexicon in the worker, with its definitions once something reads them.
-	// Downloaded only once a row has something in it, so opening Search, or
+	// Downloaded only once there is something to search for, so opening Search, or
 	// passing through a lexicon on the way to another, fetches nothing.
 	$effect(() => {
 		const i = info;
@@ -180,11 +209,12 @@
 		const tree = wire.tree;
 		const bad = wire.errors.size > 0;
 		const isReady = ready;
+		const any = started;
 		// Read so a lexicon becoming ready, or its definitions arriving, searches again.
 		void searchEngine.lexicons[i?.name ?? ''];
 		if (!i || !isReady || !dist) return;
-		if (bad) {
-			// Unfinished or wrong: the last result stays, dimmed.
+		if (bad || !any) {
+			// Unfinished or wrong: the last result stays, dimmed. Nothing asked for: none shows.
 			lastQuery = '';
 			return;
 		}
@@ -246,8 +276,8 @@
 		return null;
 	});
 
-	let anyBlank = $derived(blanks.size > 0);
-	let shownResult = $derived(searchEngine.result && searchEngine.result.lexicon === info?.name ? searchEngine.result : null);
+	let shownResult = $derived(started && searchEngine.result && searchEngine.result.lexicon === info?.name ? searchEngine.result : null);
+	let countText = $derived(shownResult ? `${shownResult.count.toLocaleString()} ${shownResult.count === 1 ? 'word' : 'words'}` : '');
 	let dimmed = $derived(wire.errors.size > 0 || searchEngine.searching);
 
 	function filename(ext: 'txt' | 'csv'): string {
@@ -336,87 +366,161 @@
 	}
 </script>
 
-<section bind:this={root} class="flex h-full min-h-0 flex-col gap-3" aria-label="Search" data-search>
-	<header class="flex flex-wrap items-center justify-between gap-2">
-		<h1 class="text-xl font-semibold">Search</h1>
-		<div class="flex flex-wrap items-center gap-2">
-			<Button type="button" size="sm" variant="outline" onclick={openLoad}>Load Search…</Button>
+{#snippet action(label: string, run: () => void, disabled = false)}
+	<button
+		type="button"
+		class="flex h-10 w-full items-center rounded-sm px-3 text-left outline-none hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-50"
+		{disabled}
+		onclick={() => {
+			menuOpen = false;
+			run();
+		}}>{label}</button
+	>
+{/snippet}
+
+<section class="mx-auto flex h-full min-h-0 w-full max-w-4xl flex-col" aria-label="Search" data-search>
+	<h1 class="sr-only">Search</h1>
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="flex shrink-0 items-center gap-1" onkeydown={searchFromField}>
+		{#if onclose}
+			<Button type="button" size="icon-lg" variant="ghost" class="-ml-2" onclick={onclose} aria-label="Back to the quiz" title={closeHint} data-search-close>
+				<ArrowLeftIcon class="size-5" />
+			</Button>
+		{/if}
+		<div class="flex h-13 min-w-0 flex-1 items-center rounded-xl border border-input bg-card pr-1 pl-4 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
+			<input
+				bind:this={boxInput}
+				bind:value={searchState.box.pattern}
+				class="h-full min-w-0 flex-1 bg-transparent text-xl font-medium tracking-wide uppercase outline-none placeholder:font-normal placeholder:tracking-normal placeholder:text-muted-foreground placeholder:normal-case"
+				placeholder="Letters to anagram"
+				aria-label="Letters to anagram"
+				aria-invalid={errors.has(searchState.box.key)}
+				autocomplete="off"
+				autocapitalize="none"
+				autocorrect="off"
+				spellcheck="false"
+				enterkeyhint="search"
+				data-search-box
+			/>
+			{#if searchState.box.pattern}
+				<Button
+					type="button"
+					size="icon-lg"
+					variant="ghost"
+					class="text-muted-foreground"
+					onclick={() => {
+						searchState.box.pattern = '';
+						boxInput?.focus();
+					}}
+					aria-label="Clear the letters"
+					title="Clear the letters"><XIcon class="size-4.5" /></Button
+				>
+			{/if}
 			<Button
 				type="button"
-				size="sm"
-				variant="outline"
-				onclick={() => {
-					saveMessage = blocker;
-					saveOpen = true;
-				}}>Save Search…</Button
+				size="icon-lg"
+				variant="ghost"
+				class="relative"
+				onclick={() => (filtersOpen = true)}
+				aria-haspopup="dialog"
+				aria-label={filterCount ? `Filters, ${filterCount} on` : 'Filters'}
+				title="Filters"
+				data-search-filters
 			>
-			<Button type="button" size="sm" variant="ghost" onclick={() => searchState.reset()} title="Back to one empty Anagram Match row">Clear</Button>
-			{#if onclose}
-				<Button type="button" size="sm" onclick={onclose} title={closeHint} data-search-close>Back to the quiz</Button>
-			{/if}
+				<FiltersIcon class="size-5" />
+				{#if filterCount}
+					<span class="absolute top-0.5 right-0 min-w-4 rounded-full bg-primary px-1 text-center text-[11px]/4 font-semibold text-primary-foreground" aria-hidden="true"
+						>{filterCount}</span
+					>
+				{/if}
+			</Button>
 		</div>
-	</header>
-	{#if loadError}<p class="text-sm text-destructive">{loadError}</p>{/if}
-
-	<div class="grid gap-x-4 gap-y-2 sm:grid-cols-[auto_1fr] sm:items-center">
-		<Label for="search-lexicon">Lexicon</Label>
-		<select
-			id="search-lexicon"
-			class="h-9 w-full rounded-md border bg-transparent px-2 text-sm sm:w-60"
-			value={searchState.lexicon}
-			onchange={(e) => setLexicon(e.currentTarget.value)}
-		>
-			{#each lexicons as l (l.name)}<option value={l.name}>{l.name}</option>{/each}
-		</select>
 	</div>
-	{#if status}<p class="text-sm {status.tone === 'error' ? 'text-destructive' : 'text-muted-foreground'}" role="status" data-search-status>{status.text}</p>{/if}
-
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="max-h-[45%] shrink-0 overflow-y-auto" onkeydown={searchFromField}>
-		<FilterGroup
-			group={searchState.root}
-			root={searchState.root}
-			top
-			quizType={QUIZ}
-			{ctx}
+	{#if dist}
+		<TilePalette
 			{dist}
-			{lexicons}
-			lexicon={searchState.lexicon}
-			{errors}
-			defaultType="length"
+			oninsert={(t) => {
+				searchState.box.pattern += t;
+				boxInput?.focus();
+			}}
 		/>
-	</div>
+	{/if}
+	{#if errors.get(searchState.box.key)}<p class="pt-2 text-sm text-destructive">{errors.get(searchState.box.key)}</p>{/if}
+	{#if loadError}<p class="pt-2 text-sm text-destructive">{loadError}</p>{/if}
+	{#if status}<p class="pt-2 text-sm {status.tone === 'error' ? 'text-destructive' : 'text-muted-foreground'}" role="status" data-search-status>{status.text}</p>{/if}
 
-	<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm">
-		<p aria-live="polite" data-search-count>
-			{#if shownResult}
-				<span class="text-base font-medium">{shownResult.count.toLocaleString()} {shownResult.count === 1 ? 'word' : 'words'}</span>
-				<span class="text-muted-foreground">· {shownResult.ms} ms</span>
-			{/if}
-			{#if searchEngine.failure?.too_broad}
+	<div class="flex min-h-11 shrink-0 items-center gap-3 text-sm text-muted-foreground">
+		<p class="min-w-0" aria-live="polite" title={shownResult ? `Found in ${shownResult.ms} ms` : undefined} data-search-count>
+			{#if started && searchEngine.failure?.too_broad}
 				<span class="text-destructive">This search is too broad to finish in time. Narrow it.</span>
-			{:else if searchEngine.failure?.message && !searchEngine.failure.errors}
+			{:else if started && searchEngine.failure?.message && !searchEngine.failure.errors}
 				<span class="text-destructive">{searchEngine.failure.message}</span>
-			{:else if anyBlank && !shownResult}
-				<span class="text-muted-foreground">Fill in each row to search.</span>
+			{:else if shownResult}
+				{countText} in {shownResult.lexicon}
+			{:else if info && !started}
+				Searching {info.name}
 			{/if}
 		</p>
-		<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-			<label class="flex items-center gap-1">
-				Order
-				<select class="h-8 rounded-md border bg-transparent px-1" bind:value={searchState.sort} data-search-sort>
-					{#each SORTS as [v, l] (v)}<option value={v}>{l}</option>{/each}
-				</select>
-			</label>
-			<span class="flex flex-wrap items-center gap-x-2" role="group" aria-label="Columns">
-				<label class="flex items-center gap-1"><input type="checkbox" bind:checked={searchState.columns.probability} /> Probability</label>
-				<label class="flex items-center gap-1"><input type="checkbox" bind:checked={searchState.columns.hooks} /> Hooks</label>
-				<label class="flex items-center gap-1"><input type="checkbox" bind:checked={searchState.columns.definition} /> Definitions</label>
-				<label class="flex items-center gap-1"><input type="checkbox" bind:checked={searchState.columns.playability} /> Playability</label>
-			</span>
-			<DownloadMenu {filename} disabled={!shownResult || shownResult.count === 0} onneeddefinitions={definitionsReady} />
-			<Button type="button" size="sm" variant="outline" onclick={newCascade} disabled={wire.errors.size > 0}>New cascade from this search</Button>
-		</div>
+		{#if filterNote}
+			<button type="button" class="shrink-0 {filterNote.tone} underline underline-offset-4" onclick={() => (filtersOpen = true)} data-search-filter-note>{filterNote.text}</button>
+		{/if}
+		<Popover.Root bind:open={menuOpen}>
+			<Popover.Trigger>
+				{#snippet child({ props })}
+					<Button {...props} type="button" size="icon-lg" variant="ghost" class="-mr-2.5 ml-auto" aria-label="More" title="Lexicon, order, columns and more" data-search-more>
+						<EllipsisIcon class="size-5" />
+					</Button>
+				{/snippet}
+			</Popover.Trigger>
+			<Popover.Content align="end" class="max-h-(--bits-popover-content-available-height) gap-0 overflow-y-auto p-1" aria-label="More" data-search-menu>
+				<label class="flex h-10 items-center gap-3 px-3">
+					Lexicon
+					<select
+						id="search-lexicon"
+						class="ml-auto h-8 min-w-0 rounded-md border bg-popover px-2"
+						value={searchState.lexicon}
+						onchange={(e) => setLexicon(e.currentTarget.value)}
+					>
+						{#each lexicons as l (l.name)}<option value={l.name}>{l.name}</option>{/each}
+					</select>
+				</label>
+				<label class="flex h-10 items-center gap-3 px-3">
+					Order
+					<select class="ml-auto h-8 min-w-0 rounded-md border bg-popover px-2" bind:value={searchState.sort} data-search-sort>
+						{#each SORTS as [v, l] (v)}<option value={v}>{l}</option>{/each}
+					</select>
+				</label>
+				<button
+					type="button"
+					class="flex h-10 w-full shrink-0 items-center gap-2 rounded-sm px-3 text-left outline-none hover:bg-accent focus-visible:bg-accent"
+					aria-expanded={columnsOpen}
+					onclick={() => (columnsOpen = !columnsOpen)}
+				>
+					Columns
+					<span class="ml-auto text-muted-foreground">{COLUMNS.filter(([c]) => searchState.columns[c]).length} of {COLUMNS.length}</span>
+					<ChevronDownIcon class="size-4 text-muted-foreground {columnsOpen ? 'rotate-180' : ''}" />
+				</button>
+				{#if columnsOpen}
+					<div class="grid pl-3" role="group" aria-label="Columns">
+						{#each COLUMNS as [c, l] (c)}
+							<label class="flex h-9 items-center gap-2 px-3"><input type="checkbox" class="size-4" bind:checked={searchState.columns[c]} /> {l}</label>
+						{/each}
+					</div>
+				{/if}
+				<div class="my-1 h-px shrink-0 bg-border" role="separator"></div>
+				{@render action('Load Search…', openLoad)}
+				{@render action(
+					'Save Search…',
+					() => {
+						saveMessage = blocker;
+						saveOpen = true;
+					},
+					!started
+				)}
+				{@render action('Download…', () => (downloadOpen = true), !shownResult || shownResult.count === 0)}
+				{@render action('New cascade from this search', newCascade, !started || wire.errors.size > 0)}
+			</Popover.Content>
+		</Popover.Root>
 	</div>
 
 	{#if shownResult}
@@ -428,8 +532,45 @@
 			scrollTop={searchState.scrollTop}
 			onscroll={(t) => (searchState.scrollTop = t)}
 		/>
+	{:else if !started}
+		<p class="text-sm text-muted-foreground">
+			Type letters to see the words they make. <b class="font-medium text-foreground">?</b> is any one letter,
+			<b class="font-medium text-foreground">[AB]</b> is A or B, and <b class="font-medium text-foreground">*</b> is any more letters.
+		</p>
 	{/if}
 </section>
+
+<Sheet.Root bind:open={filtersOpen}>
+	<Sheet.Content side="bottom" class="mx-auto max-h-[85dvh] max-w-2xl gap-3 rounded-t-2xl p-4 sm:border-x" data-search-sheet>
+		<Sheet.Header class="min-h-8 flex-row items-center gap-3 p-0 pr-10">
+			<Sheet.Title>Filters</Sheet.Title>
+			{#if filterCount}
+				<Button type="button" size="sm" variant="ghost" class="text-muted-foreground" onclick={() => (searchState.filters = newGroup('and'))}>Clear filters</Button>
+			{/if}
+		</Sheet.Header>
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div class="min-h-0 overflow-y-auto" onkeydown={searchFromField}>
+			<FilterGroup
+				group={searchState.filters}
+				root={searchState.filters}
+				top
+				quiet
+				quizType={QUIZ}
+				{ctx}
+				{dist}
+				{lexicons}
+				lexicon={searchState.lexicon}
+				{errors}
+				defaultType="length"
+			/>
+		</div>
+		<Button type="button" size="lg" class="w-full" onclick={() => (filtersOpen = false)} data-search-show>
+			{shownResult && !dimmed ? `Show ${countText}` : 'Done'}
+		</Button>
+	</Sheet.Content>
+</Sheet.Root>
+
+<DownloadDialog bind:open={downloadOpen} {filename} onneeddefinitions={definitionsReady} />
 
 <Dialog.Root bind:open={saveOpen}>
 	<Dialog.Content>

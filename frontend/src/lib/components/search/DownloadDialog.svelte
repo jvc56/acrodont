@@ -3,13 +3,17 @@
 	// a line, or CSV with the columns chosen. The worker writes the file, so it
 	// works offline and at any size.
 	import { Button } from '$lib/components/ui/button';
+	import * as Dialog from '$lib/components/ui/dialog';
 	import { searchEngine } from '$lib/search/engine.svelte';
 	import { CSV_COLUMNS, type CsvColumn } from '$lib/search/protocol';
 	import { searchState } from '$lib/search/state.svelte';
 
-	let { filename, disabled = false, onneeddefinitions }: { filename: (ext: 'txt' | 'csv') => string; disabled?: boolean; onneeddefinitions?: () => Promise<boolean> } = $props();
+	let {
+		open = $bindable(false),
+		filename,
+		onneeddefinitions
+	}: { open?: boolean; filename: (ext: 'txt' | 'csv') => string; onneeddefinitions?: () => Promise<boolean> } = $props();
 
-	let open = $state(false);
 	let busy = $state(false);
 	let message = $state<string | null>(null);
 
@@ -58,10 +62,13 @@
 	}
 </script>
 
-<div class="relative">
-	<Button type="button" size="sm" variant="outline" {disabled} onclick={() => (open = !open)} aria-expanded={open}>Download…</Button>
-	{#if open}
-		<div class="absolute right-0 z-20 mt-1 grid w-64 gap-3 rounded-md border bg-popover p-3 text-sm shadow-md" role="group" aria-label="Download">
+<Dialog.Root bind:open>
+	<Dialog.Content>
+		<Dialog.Header>
+			<Dialog.Title>Download</Dialog.Title>
+			<Dialog.Description>Every word this search found, in the order listed.</Dialog.Description>
+		</Dialog.Header>
+		<div class="grid gap-4">
 			<fieldset class="grid gap-1">
 				<legend class="mb-1 font-medium">Format</legend>
 				<label class="flex items-center gap-2"><input type="radio" name="search-format" value="txt" bind:group={searchState.format} /> Text: a word a line</label>
@@ -79,9 +86,11 @@
 				</fieldset>
 			{/if}
 			{#if message}<p class="text-destructive">{message}</p>{/if}
-			<Button type="button" size="sm" onclick={download} disabled={busy || (searchState.format === 'csv' && searchState.csvColumns.length === 0)}>
+		</div>
+		<Dialog.Footer>
+			<Button type="button" onclick={download} disabled={busy || (searchState.format === 'csv' && searchState.csvColumns.length === 0)}>
 				{busy ? 'Making the file…' : 'Download'}
 			</Button>
-		</div>
-	{/if}
-</div>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>

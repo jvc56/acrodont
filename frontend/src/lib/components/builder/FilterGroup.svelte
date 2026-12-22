@@ -18,6 +18,7 @@
 		group,
 		root,
 		top = false,
+		quiet = false,
 		quizType,
 		ctx,
 		dist,
@@ -30,6 +31,8 @@
 		group: GroupState;
 		root: GroupState;
 		top?: boolean;
+		/** The Search page's: its top group shows AND / OR once there are two filters, and Add group once there is one. */
+		quiet?: boolean;
 		quizType: QuizType;
 		ctx: CeilingContext | null;
 		dist: Distribution | null;
@@ -62,7 +65,7 @@
 </script>
 
 <div class="grid gap-2 {top ? '' : 'rounded-md border border-dashed p-2 pl-3'}" data-group-key={group.key}>
-	<div class="flex items-center gap-2">
+	{#if !quiet || group.children.length > 1}<div class="flex items-center gap-2">
 		{#if !top}
 			<span
 				class="flex cursor-grab items-center rounded py-1 text-muted-foreground select-none hover:bg-muted hover:text-foreground active:cursor-grabbing"
@@ -86,7 +89,7 @@
 			{/each}
 		</div>
 		<span class="text-xs text-muted-foreground">
-			{group.op === 'and' ? 'every row must match' : 'any row may match'}
+			{#if quiet}{group.op === 'and' ? 'every filter must match' : 'any filter may match'}{:else}{group.op === 'and' ? 'every row must match' : 'any row may match'}{/if}
 		</span>
 		{#if !top}
 			<Button
@@ -99,7 +102,7 @@
 				title="Remove group"><XIcon class="size-4" /></Button
 			>
 		{/if}
-	</div>
+	</div>{/if}
 	{#if errors.get(group.key)}<p class="text-sm text-destructive">{errors.get(group.key)}</p>{/if}
 
 	{#each group.children as child, i (child.key)}
@@ -152,20 +155,20 @@
 		ondrop={(e) => drop(e, group.children.length)}
 	></div>
 	{#if top && group.children.length === 0}
-		<p class="text-sm text-muted-foreground">No filters: every word in the lexicon, or every leave for a Leave Value quiz.</p>
+		<p class="text-sm text-muted-foreground">{#if quiet}Narrow the words by length, hooks, part of speech and more.{:else}No filters: every word in the lexicon, or every leave for a Leave Value quiz.{/if}</p>
 	{/if}
 	<!-- Every group ends with these: a row's + adds a row below it, and a group is added here. -->
 	<div class="flex flex-wrap gap-2">
 		<Button type="button" size="sm" variant="outline" onclick={() => group.children.push(newRow(defaultType, quizType, ctx))}>
-			<ListPlusIcon class="size-4" />Add row
+			<ListPlusIcon class="size-4" />{quiet ? 'Add filter' : 'Add row'}
 		</Button>
-		<Button
+		{#if !quiet || group.children.length > 0}<Button
 			type="button"
 			size="sm"
 			variant="outline"
 			onclick={() => group.children.push(newGroup(group.op === 'and' ? 'or' : 'and', [newRow(defaultType, quizType, ctx)]))}
 		>
 			<BracketsIcon class="size-4" />Add group
-		</Button>
+		</Button>{/if}
 	</div>
 </div>

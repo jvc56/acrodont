@@ -2062,25 +2062,48 @@ the offline fallback, which would fail for the same reason.
 ### Search page
 
 **Search** (`/search`, in the header, and from the player with the
-[Search binding](#controls), the player menu or its 🔍 button) has the
-builder's lexicon select and filter rows, and lists the words that match
-instead of making a cascade, as Zyzzyva's Search tab does. Like every page but
+[Search binding](#controls), the player menu or its 🔍 button) is one box for
+letters to anagram and the list of words they make. The builder's other
+filters are behind an icon in the box, so it can list whatever a cascade can
+hold, as Zyzzyva's Search tab does, and starts as simple as a lookup. Like every page but
 the sign-in pages it is for signed-in accounts only. How it was designed, and
 the eleven decisions behind it, are in `SEARCH_PLAN.md`.
 
-- **The page.** No quiz type: Search lists words, so the filters are those a
-  Definition quiz allows, every type but Leave Value. It starts as one AND
-  group holding one **Anagram Match** row with an empty pattern, the cursor in
-  it. A row with nothing typed in it yet is unfinished rather than wrong and
-  shows no error. Results follow the filters 150 ms after the last change,
-  with the count and the time the search took; a row in error keeps the last
-  result, dimmed. **Clear** goes back to the one empty row. **Enter** in a
-  filter's field searches at once, without the 150 ms wait, and selects the
-  field's text, as in the builder and Zyzzyva's Search, so the next search is
-  typed straight over it. In a word list, Enter is a new line.
+- **The page.** From the top: the box, **Letters to anagram**, the cursor in
+  it, with an arrow before it back to the quiz it was opened from; a line with
+  the count and the lexicon ("11 words in CSW24") and the **⋯** menu; and the
+  words, which have the rest of the screen. The box is an **Anagram Match** of
+  its own, so `.` or `?`, `[AB]` and `*` work in it, and its × clears the
+  letters but not the filters. With nothing in the box and no filters nothing
+  is searched, and the page says what can be typed. Results follow 150 ms
+  after the last change; anything in error keeps the last result, dimmed.
+  **Enter** in the box or a filter's field searches at once, without the
+  150 ms wait, and selects the field's text, as in the builder and Zyzzyva's
+  Search, so the next search is typed straight over it. In a word list, Enter
+  is a new line.
+- **Filters** (the icon in the box) opens a sheet from the bottom with the
+  builder's filter rows, those a Definition quiz allows: every type but Leave
+  Value. The words must match the box and the filters. **AND / OR** shows once
+  there are two filters, and joins the filters alone, never the box; **Add
+  group** shows once there is one. The list follows as they change, the
+  sheet's button ("Show 2 words") closes it, and **Clear filters** removes them
+  all. With the sheet closed the icon counts the filters on, and a filter in
+  error ("Check your filters") or with nothing typed in it yet ("A filter is
+  unfinished", which is not marked as an error) is said beside the count.
+- **The box and the filters are one tree** (`lib/search/box.ts`) to the
+  search, a saved search, the builder and `meta`: an AND of the box's row and
+  the filters, an OR of two or more filters staying a group of its own beside
+  the box. A tree loaded the other way fills the box from the first Anagram
+  Match without Not at the top of an AND; any other tree is all filters, the
+  box blank. A lone AND group is never merged into the AND around it: a limit
+  belongs to the group it is in (see [Groups](#groups)).
+- **The ⋯ menu** holds the rest: **Lexicon**, **Order**, **Columns**, Load
+  Search…, Save Search…, Download… and New cascade from this search.
 - **The list.** One row per word, laid out like an answer row: probability
   order, front hooks, the word with its inner-hook dots, back hooks,
-  playability order (off by default) and definition, each optional. The order
+  playability order (off by default) and definition, each optional. On a
+  window narrower than 640 px the word and its hooks start the row, the orders
+  end it, and the definition is under them. The order
   is alphagram then word, as Zyzzyva sorts, with each set of anagrams banded;
   alphabetical, probability (length, then probability order), playability
   (length, then playability order) and length are the others. Only the rows
@@ -2105,7 +2128,7 @@ the eleven decisions behind it, are in `SEARCH_PLAN.md`.
   all, over the player at `/search?from=<cascade>` (SvelteKit shallow
   routing: the address changes, the player stays mounted). It is the same
   page component as `/search`, handed the quiz: its lexicon, its Search keys
-  and the way back, **Back to the quiz**. That button, the cascade's Search
+  and the way back, **Back to the quiz**, an arrow before the box. That button, the cascade's Search
   binding (`Q` outside a box, Alt+`Q` anywhere, by default) or Back closes
   it, and the quiz is exactly as it was: a revealed answer, a toggled grade,
   typed words and the scroll are untouched. Once opened it stays mounted,
@@ -2135,7 +2158,7 @@ the page's `script-src` carries `'wasm-unsafe-eval'` so it compiles.
 word order: the **core**, `word⇥playability` lines
 (`GET /api/lexicons/:name/pack`), and the **definitions**, a line per word
 (`…/pack/definitions`), each named by the revisions it was written at. A
-lexicon is downloaded only once a row has something in it, so opening Search,
+lexicon is downloaded only once there is something to search for, so opening Search,
 or passing through a lexicon on the way to another, fetches nothing. The
 worker builds its index from the core, and adds the definitions only once
 something reads them: the Definitions column (on by default), a Definition,

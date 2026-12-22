@@ -33,9 +33,9 @@
 	let box: HTMLDivElement | undefined = $state();
 	let top = $state(0);
 	let height = $state(600);
-	/** Two lines a row on a narrow screen: the definition goes under the word. */
+	/** On a narrow screen the word and its hooks start the row, the orders end it, and the definition goes under them. */
 	let narrow = $state(false);
-	let rowHeight = $derived(narrow && columns.definition ? 52 : 34);
+	let rowHeight = $derived(narrow ? (columns.definition ? 56 : 44) : 34);
 	let pages = $state<Map<number, ResultRow[]>>(new Map());
 	let pending = new Set<number>();
 	let shownVersion = 0;
@@ -95,9 +95,27 @@
 	let visible = $derived(Array.from({ length: Math.max(0, last - first) }, (_, k) => first + k));
 </script>
 
+{#snippet order(n: number, title: string)}<span class="text-right text-muted-foreground tabular-nums" {title}>{n}</span>{/snippet}
+{#snippet hooks(text: string, side: 'front' | 'back')}
+	<span class="whitespace-nowrap {side === 'front' ? 'text-right' : ''} {narrow ? 'text-sm text-muted-foreground' : ''}" data-result-hooks={side}
+		><TileText {text} lower /></span
+	>
+{/snippet}
+{#snippet word(r: ResultRow)}
+	<!-- On a narrow screen the dot's place hangs in the margin, so the words line up with their definitions. -->
+	<span class="font-semibold whitespace-nowrap tracking-wide {narrow && columns.hooks ? '-ml-1' : ''}" data-result-word={r.word}>
+		{#if columns.hooks}<span class:invisible={!r.front_inner} aria-hidden={!r.front_inner}>·</span>{/if}<TileText
+			text={r.word}
+		/>{#if columns.hooks}<span class:invisible={!r.back_inner} aria-hidden={!r.back_inner}>·</span>{/if}
+	</span>
+{/snippet}
+{#snippet definition(r: ResultRow)}
+	<span class="min-w-0 truncate text-muted-foreground {narrow ? 'text-[13px]/[18px]' : ''}" title={r.definition} data-result-definition>{r.definition}</span>
+{/snippet}
+
 <div
 	bind:this={box}
-	class="relative min-h-0 flex-1 overflow-y-auto rounded-md border {dimmed ? 'opacity-50' : ''}"
+	class="relative -mx-4 min-h-40 flex-1 overflow-y-auto border-t md:mx-0 {dimmed ? 'opacity-50' : ''}"
 	onscroll={() => {
 		top = box?.scrollTop ?? 0;
 		onscroll?.(top);
@@ -109,44 +127,57 @@
 	<div style={`height: ${result.count * rowHeight}px; position: relative;`}>
 		{#each visible as i (i)}
 			{@const r = rowAt(i)}
-			<div
-				role="listitem"
-				class="absolute inset-x-0 grid items-center gap-x-3 px-3 text-sm {r?.band && sort === 'alphagram'
-					? 'bg-muted/50'
-					: ''} {narrow && columns.definition ? 'grid-rows-2 content-center gap-y-0.5' : ''}"
-				style={`top: ${i * rowHeight}px; height: ${rowHeight}px; grid-template-columns: ${[
-					columns.probability ? '4.5rem' : '',
-					columns.hooks ? 'minmax(2.5rem, auto)' : '',
-					'auto',
-					columns.hooks ? 'minmax(2.5rem, auto)' : '',
-					columns.playability ? '4.5rem' : '',
-					columns.definition && !narrow ? 'minmax(0, 1fr)' : ''
-				]
-					.filter(Boolean)
-					.join(' ')};`}
-				data-result-row={i}
-			>
-				{#if r}
-					{#if columns.probability}<span class="text-right text-muted-foreground tabular-nums" title="Probability order">{r.probability_order}</span>{/if}
-					{#if columns.hooks}<span class="text-right whitespace-nowrap" data-result-hooks="front"><TileText text={r.front_hooks} lower /></span>{/if}
-					<span class="font-semibold whitespace-nowrap tracking-wide" data-result-word={r.word}>
-						{#if columns.hooks}<span class:invisible={!r.front_inner} aria-hidden={!r.front_inner}>·</span>{/if}<TileText
-							text={r.word}
-						/>{#if columns.hooks}<span class:invisible={!r.back_inner} aria-hidden={!r.back_inner}>·</span>{/if}
-					</span>
-					{#if columns.hooks}<span class="whitespace-nowrap" data-result-hooks="back"><TileText text={r.back_hooks} lower /></span>{/if}
-					{#if columns.playability}<span class="text-right text-muted-foreground tabular-nums" title="Playability order">{r.playability_order}</span>{/if}
-					{#if columns.definition}
-						<span
-							class="min-w-0 truncate text-muted-foreground {narrow ? 'col-span-full' : ''}"
-							title={r.definition}
-							data-result-definition>{r.definition}</span
-						>
+			{@const banded = r?.band && sort === 'alphagram' ? 'bg-muted/50' : ''}
+			{#if narrow}
+				<div
+					role="listitem"
+					class="absolute inset-x-0 flex flex-col justify-center gap-0.5 border-b border-border/50 px-4 {banded}"
+					style={`top: ${i * rowHeight}px; height: ${rowHeight}px;`}
+					data-result-row={i}
+				>
+					{#if r}
+						<div class="flex items-baseline gap-2">
+							{#if columns.hooks && r.front_hooks}{@render hooks(r.front_hooks, 'front')}{/if}
+							{@render word(r)}
+							{#if columns.hooks && r.back_hooks}{@render hooks(r.back_hooks, 'back')}{/if}
+							<span class="ml-auto flex shrink-0 gap-3 text-sm">
+								{#if columns.probability}{@render order(r.probability_order, 'Probability order')}{/if}
+								{#if columns.playability}{@render order(r.playability_order, 'Playability order')}{/if}
+							</span>
+						</div>
+						{#if columns.definition}{@render definition(r)}{/if}
+					{:else}
+						<span class="h-3 w-24 animate-pulse rounded bg-muted"></span>
 					{/if}
-				{:else}
-					<span class="col-span-full h-3 w-24 animate-pulse rounded bg-muted"></span>
-				{/if}
-			</div>
+				</div>
+			{:else}
+				<div
+					role="listitem"
+					class="absolute inset-x-0 grid items-center gap-x-3 px-3 text-sm {banded}"
+					style={`top: ${i * rowHeight}px; height: ${rowHeight}px; grid-template-columns: ${[
+						columns.probability ? '4.5rem' : '',
+						columns.hooks ? 'minmax(2.5rem, auto)' : '',
+						'auto',
+						columns.hooks ? 'minmax(2.5rem, auto)' : '',
+						columns.playability ? '4.5rem' : '',
+						columns.definition ? 'minmax(0, 1fr)' : ''
+					]
+						.filter(Boolean)
+						.join(' ')};`}
+					data-result-row={i}
+				>
+					{#if r}
+						{#if columns.probability}{@render order(r.probability_order, 'Probability order')}{/if}
+						{#if columns.hooks}{@render hooks(r.front_hooks, 'front')}{/if}
+						{@render word(r)}
+						{#if columns.hooks}{@render hooks(r.back_hooks, 'back')}{/if}
+						{#if columns.playability}{@render order(r.playability_order, 'Playability order')}{/if}
+						{#if columns.definition}{@render definition(r)}{/if}
+					{:else}
+						<span class="col-span-full h-3 w-24 animate-pulse rounded bg-muted"></span>
+					{/if}
+				</div>
+			{/if}
 		{/each}
 	</div>
 </div>

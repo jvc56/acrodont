@@ -1,10 +1,11 @@
 // The search on the Search page and in the player's Search, which are one
 // (PLAN.md § Search page): its lexicon, filters, order, columns and the
 // download's choices, kept in `meta` so a reload finds it as it was left.
-import { newGroup, newKey, newRow, type GroupState, type NodeState } from '$lib/builder/form';
+import { newGroup, newKey, type GroupState, type NodeState, type RowState } from '$lib/builder/form';
 import type { UserDb } from '$lib/local/db';
 import { readMeta, writeMeta } from '$lib/local/meta';
 import type { IDBPTransaction } from 'idb';
+import { joinSearch, newBox, splitSearch } from './box';
 import { CSV_COLUMNS, type CsvColumn, type Sort } from './protocol';
 
 /** The list's optional columns; the word is always shown. */
@@ -24,8 +25,6 @@ export interface SavedSearch {
 	csvColumns: CsvColumn[];
 }
 
-/** One Anagram Match row, its pattern empty (PLAN.md § Search page → The page). */
-export const startingRoot = () => newGroup('and', [newRow('anagram_match', 'definition', null)]);
 export const DEFAULT_COLUMNS: Columns = { probability: true, hooks: true, definition: true, playability: false };
 export const DEFAULT_CSV: CsvColumn[] = ['word', 'probability_order', 'front_hooks', 'back_hooks', 'definition'];
 
@@ -39,7 +38,10 @@ type Tx = IDBPTransaction<import('$lib/local/db').UserSchema, import('$lib/local
 
 class SearchState {
 	lexicon = $state('');
-	root = $state<GroupState>(startingRoot());
+	/** The one box: an Anagram Match row. */
+	box = $state<RowState>(newBox());
+	/** The filters in the sheet, apart from the box. */
+	filters = $state<GroupState>(newGroup('and'));
 	sort = $state<Sort>('alphagram');
 	columns = $state<Columns>({ ...DEFAULT_COLUMNS });
 	format = $state<'txt' | 'csv'>('txt');
@@ -49,6 +51,16 @@ class SearchState {
 	/** Whether this tab has read the saved search yet. */
 	loaded = $state(false);
 	private saving: ReturnType<typeof setTimeout> | null = null;
+
+	/** The box and the filters as the one tree searched, kept, saved and handed to the builder. */
+	get root(): GroupState {
+		return joinSearch(this.box, this.filters);
+	}
+	set root(root: GroupState) {
+		const { box, filters } = splitSearch(root);
+		this.box = box;
+		this.filters = filters;
+	}
 
 	async load(db: UserDb) {
 		if (this.loaded) return;
@@ -87,11 +99,6 @@ class SearchState {
 			await writeMeta(tx, 'search_state', s);
 			await tx.done;
 		}, 300);
-	}
-
-	/** Back to one empty Anagram Match row. */
-	reset() {
-		this.root = startingRoot();
 	}
 }
 
