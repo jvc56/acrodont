@@ -511,23 +511,29 @@
 	 * FIT_MIN. Runs before the browser paints, so the answer never shows at a
 	 * size that scrolls.
 	 *
-	 * Hooks never move a word or shrink it: too wide for their half of a row, they
-	 * wrap inside it (AnswerView's columns). A Definition card's word in the
-	 * question is fitted the same way, with a factor of its own (--question-fit).
+	 * Hooks never move a word, and are always on one line: too wide for their half
+	 * of a row, they alone are drawn smaller (--hook-fit, one factor for the whole
+	 * answer). A word shrinks for its hooks only where it leaves no room for them
+	 * at their smallest. A Definition card's word in the question is fitted the
+	 * same way, with factors of its own (--question-fit, and its own --hook-fit).
 	 * The answer's fit measures only the answer, so a question too wide for the
 	 * screen never shrinks it.
 	 */
 	const FIT_MIN = 0.3;
+	/** The smallest hooks are drawn, against their size setting, before the word gives them room. */
+	const HOOK_FIT_MIN = 0.35;
+	/** How far a row's hooks may run into a phone's side padding (px-4): to 2 px from the border. */
+	const HOOK_BLEED = '--hook-bleed: 14px;';
 	/** A text style whose size follows the question's own fit factor. */
 	const questionFitted = (style: string) => style.replace(/font-size: ([\d.]+)px;/, 'font-size: calc($1px * var(--question-fit, 1));');
-	let questionHookStyle = $derived(`font-size: calc(${dsp.hook_size_px}px * var(--question-fit, 1));`);
-	/** The question's hooks, wider than their half: they wrap between any two letters, in lines of even length. */
-	const hookWrap = 'min-w-0 break-all leading-[1.05] [text-wrap:balance]';
-	/** The largest factor from FIT_MIN to 1 that passes `ok`, left set. */
-	function largest(set: (f: number) => void, ok: () => boolean): number {
+	let questionHookStyle = $derived(`font-size: calc(${dsp.hook_size_px}px * var(--question-fit, 1) * var(--hook-fit, 1));`);
+	/** The question's hooks: one line, never wider than their half. */
+	const hookLine = 'min-w-0 max-w-full whitespace-nowrap leading-[1.05]';
+	/** The largest factor from `min` to 1 that passes `ok`, left set. */
+	function largest(min: number, set: (f: number) => void, ok: () => boolean): number {
 		set(1);
 		if (ok()) return 1;
-		let lo = FIT_MIN;
+		let lo = min;
 		let hi = 1;
 		for (let i = 0; i < 8; i++) {
 			const mid = (lo + hi) / 2;
@@ -538,18 +544,36 @@
 		set(lo);
 		return lo;
 	}
+	/**
+	 * Sets `el`'s own fit factor (`name`) and its --hook-fit: first the largest
+	 * text that passes `ok` with the hooks at their smallest, then the largest
+	 * hooks beside it. The smallest leaves room for one letter at full size, so a
+	 * lone hook beside a long word is never tiny.
+	 */
+	function fitRows(el: HTMLElement, name: string, ok: () => boolean) {
+		const cells = [...el.querySelectorAll<HTMLElement>('[data-hooks]')];
+		const letters = Math.max(1, ...cells.map((c) => c.textContent!.trim().length));
+		const smallest = Math.max(HOOK_FIT_MIN, 1 / letters);
+		const setHooks = (f: number) => el.style.setProperty('--hook-fit', String(f));
+		const fits = () => cells.every((c) => c.scrollWidth <= c.clientWidth + 1) && ok();
+		setHooks(smallest);
+		largest(FIT_MIN, (f) => el.style.setProperty(name, String(f)), fits);
+		if (smallest < 1) largest(smallest, setHooks, fits);
+	}
 	function fit() {
 		const area = fitArea;
 		const box = answerBox;
 		if (!area || !box) return;
 		const question = area.querySelector<HTMLElement>('[data-hooked-question]');
 		if (question) {
-			const across = () => question.scrollWidth <= question.clientWidth + 1;
-			largest((f) => question.style.setProperty('--question-fit', String(f)), across);
+			fitRows(question, '--question-fit', () => question.scrollWidth <= question.clientWidth + 1);
 		}
-		const across = () => box.scrollWidth <= box.clientWidth + 1;
+		// The rows' own run into the side padding is not past the answer's side.
+		const rows = box.querySelector('[data-answer-rows]');
+		const bleed = rows ? -parseFloat(getComputedStyle(rows).marginRight) : 0;
+		const across = () => box.scrollWidth <= box.clientWidth + bleed + 1;
 		const down = () => area.scrollHeight <= area.clientHeight + 1;
-		largest((f) => box.style.setProperty('--fit', String(f)), () => across() && down());
+		fitRows(box, '--fit', () => across() && down());
 	}
 
 	// Refit when the area changes size or anything in it changes: a reveal, a
@@ -1031,15 +1055,15 @@
 				<!-- A Definition card shows its word once (hooks_on_question): here, with its hooks and
 				     inner hooks once the answer is shown. As in an answer (AnswerView), the two sides are
 				     always equally wide, so the word is centred whatever its hooks, before the reveal and
-				     after, and hooks too wide for their half wrap in it; fit() sets --question-fit on the
-				     wrapper, whose style Svelte leaves alone. -->
-				<div data-hooked-question>
+				     after, and hooks too wide for their half are drawn smaller, on one line; fit() sets
+				     --question-fit and --hook-fit on the wrapper, whose style Svelte leaves alone. -->
+				<div class="max-sm:mx-[calc(-1*var(--hook-bleed,0px))]" data-hooked-question>
 					<div
 						class="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center font-semibold"
 						style={`${questionFitted(textStyle(dsp.question_font, dsp.question_size_px, dsp.question_spacing))} column-gap: calc(0.25rem * var(--question-fit, 1));`}
 						data-question
 					>
-						<span class="justify-self-end text-right font-normal text-foreground {hookWrap}" style={questionHookStyle} data-hooks="front">
+						<span class="justify-self-end text-right font-normal text-foreground {hookLine}" style={questionHookStyle} data-hooks="front">
 							<span class:invisible={!card.revealed} aria-hidden={!card.revealed}><TileText text={hooked.front_hooks} lower /></span>
 						</span>
 						<span class="whitespace-nowrap">
@@ -1047,7 +1071,7 @@
 								text={card.key}
 							/><span class:invisible={!(card.revealed && hooked.back_inner)} aria-hidden={!(card.revealed && hooked.back_inner)}>·</span>
 						</span>
-						<span class="justify-self-start font-normal text-foreground {hookWrap}" style={questionHookStyle} data-hooks="back">
+						<span class="justify-self-start font-normal text-foreground {hookLine}" style={questionHookStyle} data-hooks="back">
 							<span class:invisible={!card.revealed} aria-hidden={!card.revealed}><TileText text={hooked.back_hooks} lower /></span>
 						</span>
 					</div>
@@ -1545,7 +1569,7 @@
 						bind:this={fitArea}
 						data-fit-area
 						class="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 {gradeBorder}"
-						style={`padding-top: ${Math.max(dsp.question_top_px, 40)}px; border-width: ${dsp.border_px}px; border-style: solid;`}
+						style={`${HOOK_BLEED} padding-top: ${Math.max(dsp.question_top_px, 40)}px; border-width: ${dsp.border_px}px; border-style: solid;`}
 						data-grade={gradeState ?? undefined}
 					>
 						{@render question()}
@@ -1573,7 +1597,7 @@
 						data-fit-area
 						data-zone="columns"
 						class="relative min-h-0 flex-1 overflow-y-auto px-4 pb-4"
-						style={`padding-top: ${Math.max(dsp.question_top_px, 40)}px;`}
+						style={`${HOOK_BLEED} padding-top: ${Math.max(dsp.question_top_px, 40)}px;`}
 						onclick={tapColumn}
 					>
 						{@render question()}

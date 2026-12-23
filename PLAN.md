@@ -1567,11 +1567,18 @@ quizzes work by default (**flashcard mode**). The answer that Show / Next reveal
   - **The word never moves for its hooks.** Where a word sits would otherwise
     hint at its hooks before they are read (and, for a Definition card's word in
     the question, before they are shown), so the two sides are equal whatever
-    the hooks. **Hooks too wide for their half** (on a phone, a word like ARE,
-    with 15 front hooks and 6 back) are never cut off by the screen's edge,
-    drawn over the word, or shrunk: they **wrap** inside their half, between
-    any two letters in lines of even length. So on a 360 px phone ARE keeps its
-    size, in the middle, with its front hooks on three lines beside it.
+    the hooks.
+  - **Hooks are always on one line**, never stacked, cut off by the screen's
+    edge or drawn over the word. In a window narrower than 640 px on the phone
+    layout a row's hooks may run into the quiz area's side padding, to 2 px
+    from its border (`--hook-bleed`); hooks still too wide for their half (a
+    word like ARE, with 15 front hooks and 6 back) are **drawn smaller** until
+    they fit (`--hook-fit`), by one factor for all the hooks of the answer. The
+    word keeps its size: it shrinks for its hooks only where it leaves them no
+    room at their smallest, 35% of their size, or one letter at full size if
+    that is more, so a lone hook beside a long word is not tiny. So on a 360 px
+    phone EUDAEMON's `sy` is at full size beside it, and ARE keeps its size,
+    in the middle, with its front hooks at about half theirs.
   - **The probability order** is the word's rank by
     [probability](#probability-and-probability-order) among the lexicon's
     words of its length (1 is the likeliest). The column is empty unless the
@@ -1620,8 +1627,8 @@ quizzes work by default (**flashcard mode**). The answer that Show / Next reveal
   follow the answer's rules: in the word's colour, 0.25 rem from the word, its
   two sides always equally wide, so the word is centred before the reveal and
   after, whatever hooks it is about to show, and never moves; hooks too wide
-  for their half wrap in it, with a fit of the question's own
-  (`--question-fit`) for a word too wide even so.
+  for their half are drawn smaller, on one line, with fits of the question's own
+  (`--hook-fit`, and `--question-fit` for a word too wide even so).
 - **Leave Value**: the value rounded to the cascade's decimal places (half away
   from zero), e.g. `34.1` or `-8.4`: a negative value has its `-`, and a
   positive one no `+`. A value that rounds to zero is
@@ -1776,8 +1783,8 @@ with **Reset controls to defaults**.
   Only the answer's own overflow counts: a question too wide for the screen
   never shrinks the answer. The question keeps its size, but for a Definition
   card's word with its hooks, which is fitted across on its own.
-  Long hooks wrap in their half of the row ([Answers](#answers)), so they
-  never shrink a whole answer. The
+  Long hooks shrink alone to fit their half of the row ([Answers](#answers)),
+  not the whole answer. The
   scale stops at 30%; an answer too long even then overflows the panel, shows a
   scrollbar, and scrolls with it or with any arrow or Page key that is not
   itself bound, so a user who
@@ -2101,9 +2108,16 @@ the eleven decisions behind it, are in `SEARCH_PLAN.md`.
   Search…, Save Search…, Download… and New cascade from this search.
 - **The list.** One row per word, laid out like an answer row: probability
   order, front hooks, the word with its inner-hook dots, back hooks,
-  playability order (off by default) and definition, each optional. On a
-  window narrower than 640 px the word and its hooks start the row, the orders
-  end it, and the definition is under them. The order
+  playability order (off by default) and definition, each optional. **The list
+  is centred.** On a window narrower than 640 px each word is in the middle of
+  its row, as in an answer, with its hooks either side; the orders end the row,
+  and the definition is centred under them, cut short to one line. (A word
+  moves off the middle only where its hooks or orders need more than their
+  half.) On a wider one every row shares the same columns
+  (`lib/search/columns.ts`), each as wide as the widest text in it, and the
+  columns together are in the middle; a definition takes up to 22.5 rem. The
+  columns widen as more rows are fetched and never narrow while a result
+  shows. The order
   is alphagram then word, as Zyzzyva sorts, with each set of anagrams banded;
   alphabetical, probability (length, then probability order), playability
   (length, then playability order) and length are the others. Only the rows

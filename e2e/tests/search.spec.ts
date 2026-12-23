@@ -53,6 +53,20 @@ test('Search lists the words that match, sorted and downloadable, and searches o
 	// Hooks and definitions, as an answer row has them.
 	const retains = page.locator('[data-result-row]').filter({ has: page.locator('[data-result-word="RETAINS"]') });
 	await expect(retains.locator('[data-result-definition]')).not.toBeEmpty({ timeout: 60_000 });
+	// The list is centred as one block of shared columns: every word starts at the same place.
+	const spread = async () => {
+		const [list, row, starts] = await Promise.all([
+			page.locator('[data-results]').boundingBox(),
+			retains.evaluate((e) => [e.firstElementChild!, e.lastElementChild!].map((c) => c.getBoundingClientRect()).map((r) => [r.left, r.right])),
+			words(page).evaluateAll((els) => els.map((e) => e.getBoundingClientRect().left))
+		]);
+		return { off: Math.abs((row[0][0] + row[1][1]) / 2 - (list!.x + list!.width / 2)), ragged: Math.max(...starts) - Math.min(...starts) };
+	};
+	await expect(async () => {
+		const s = await spread();
+		expect(s.ragged).toBeLessThan(1);
+		expect(s.off).toBeLessThan(10);
+	}).toPass({ timeout: 10_000 });
 	// Another order keeps the words.
 	await choose(page, 'Order', 'probability');
 	await expect(words(page)).toHaveCount(9);
@@ -295,6 +309,9 @@ test('on a phone, Search is in the menu and behind a button, and Back returns to
 	await expect(count(page)).toContainText('9 words', { timeout: 60_000 });
 	for (const w of AEINRST_WORDS.slice(0, 5)) await expect(page.locator(`[data-result-word="${w}"]`)).toBeInViewport({ ratio: 1 });
 	expect((await page.locator('[data-results]').boundingBox())!.height).toBeGreaterThan(400);
+	// Every word is in the middle of the screen, whatever its hooks and orders.
+	const offCentre = await words(page).evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => Math.abs(r.left + r.width / 2 - innerWidth / 2)));
+	expect(Math.max(...offCentre)).toBeLessThan(2);
 	await page.getByRole('button', { name: 'Back to the quiz' }).click();
 	await expect(page).toHaveURL(new RegExp(`${player}$`));
 	await expect(page.getByText('1 / 1')).toBeVisible({ timeout: 30_000 });
