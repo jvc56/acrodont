@@ -18,9 +18,10 @@
 	// smaller than the word, are centred on it, not sat on its baseline, and
 	// the word and the definition are centred on each other however many
 	// lines the definition wraps to; a short part of
-	// speech ("[n -S]") is never split. Hooks wider than their half of the row
-	// wrap between letters inside it, in lines of even length; nothing moves or
-	// shrinks for them (PLAN.md § Answers).
+	// speech ("[n -S]") is never split. Hooks are always on one line: on a narrow
+	// screen a row runs into the quiz area's side padding (--hook-bleed, the
+	// player's), and hooks still wider than their half are drawn smaller, by the
+	// player's --hook-fit; the word never moves for them (PLAN.md § Answers).
 	// Unfound words are highlighted after a typed-mode reveal; before it, only the
 	// words typed so far show, bare: no hooks, inner hooks or definitions, which
 	// would give hints. The words and a leave value are drawn in the answer font
@@ -91,7 +92,9 @@
 		fitted(textStyle(definition.font, definition.size, definition.spacing)).replace('line-height: 1.2;', 'line-height: 1.4;')
 	);
 	let answerStyle = $derived(fitted(textStyle(font, size, spacing)));
-	let hookStyle = $derived(`font-size: calc(${hookSize}px * var(--fit, 1));`);
+	let probabilityStyle = $derived(`font-size: calc(${hookSize}px * var(--fit, 1));`);
+	/** The hooks' own factor on top: what they shrink by to stay on one line. */
+	let hookStyle = $derived(`font-size: calc(${hookSize}px * var(--fit, 1) * var(--hook-fit, 1));`);
 	/** This device's limit on a definition's width, in its column or under its word, for the rows' stylesheet. */
 	let rowVars = $derived(definitionWidth > 0 ? `--definition-width: ${definitionWidth}px;` : '');
 
@@ -139,7 +142,7 @@
 {#snippet row(w: Word, hooks: boolean, peers: Word[], text: string | undefined, muted: boolean, missing = false, last = false)}
 	<!-- Left of the word: the probability order, then the front hooks, right-aligned against the word. -->
 	<span class="left" class:with-probability={showProbability}>
-		<span class="justify-self-end font-normal text-muted-foreground tabular-nums" style={hookStyle} data-probability>
+		<span class="justify-self-end font-normal text-muted-foreground tabular-nums" style={probabilityStyle} data-probability>
 			{#if showProbability && w.probability_order}{w.probability_order}{/if}
 		</span>
 		{@render hookCell(hooks ? w.front_hooks : undefined, hooks ? widest(peers, 'front_hooks') : '', 'front')}
@@ -197,7 +200,7 @@
 
 <style>
 	/* Left of the word | the word | right of the word: the outer two always share what is left equally, so the word is in the
-	   middle whatever its hooks, which never move it (that would give them away); hooks wider than their half wrap in it.
+	   middle whatever its hooks, which never move it (that would give them away); hooks wider than their half are drawn smaller.
 	   A row's cells are centred on each other: the smaller probability order and hooks on the word, and
 	   the word on its definition, however tall that is.
 	   The hooks are close to the word and further from what is beyond them. The word's cell already has
@@ -205,7 +208,6 @@
 	   the hooks are larger. All scale with the fit, as the dot does. */
 	.rows {
 		display: grid;
-		width: 100%;
 		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
 		align-items: center;
 		column-gap: calc(0.25rem * var(--fit, 1));
@@ -221,11 +223,11 @@
 	.left.with-probability {
 		column-gap: calc(1.25rem * var(--fit, 1));
 	}
-	/* Hooks wider than their half wrap between letters, in lines of even length. Nothing shrinks for them. */
+	/* One line, never wider than their half: the player lowers --hook-fit until they fit in it. */
 	.hooks {
 		min-width: 0;
-		word-break: break-all;
-		text-wrap: balance;
+		max-width: 100%;
+		white-space: nowrap;
 		line-height: 1.05;
 	}
 	.hooks[data-hooks='front'] {
@@ -252,16 +254,24 @@
 	.line {
 		display: block;
 	}
-	/* The other rows' hooks, taking width and nothing else: as wide as the widest where the side has
-	   the room, and wrapping as the hooks do where it has not. */
+	/* The other rows' hooks, a line each, taking width and nothing else: as wide as the widest. */
 	.sizer {
 		height: 0;
 		overflow: hidden;
 		visibility: hidden;
-		white-space: pre-wrap;
+		white-space: pre;
 	}
 	.sizer::before {
 		content: attr(data-sizes);
+	}
+	/* A narrow screen: the hooks may use the quiz area's side padding; a definition keeps out of it. */
+	@media (max-width: 639px) {
+		.rows {
+			margin-inline: calc(-1 * var(--hook-bleed, 0px));
+		}
+		.definition {
+			margin-inline: var(--hook-bleed, 0px);
+		}
 	}
 	/* A column of its own, where the screen has room for one: after the back hooks, to the edge of
 	   the page or this device's limit. */

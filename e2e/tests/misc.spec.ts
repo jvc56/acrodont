@@ -434,10 +434,11 @@ test('a Definition cascade can show its word once, with its hooks, in the questi
 });
 
 // PLAN.md § Answers: a word is centred whatever its hooks, which would be given
-// away if it moved for them; on a phone, hooks too wide for their half of a row
-// wrap inside it, and nothing shrinks for them. A Definition card's word in the
-// question does the same: centred before the reveal and after, never moving.
-test('on a phone, long hooks wrap in their half and never move the word off centre', async ({ page }) => {
+// away if it moved for them; hooks are always on one line, and on a phone, those
+// too wide for their half of a row are drawn smaller, and nothing else is. A
+// Definition card's word in the question does the same: centred before the
+// reveal and after, never moving.
+test('on a phone, long hooks shrink to stay on one line and never move the word off centre', async ({ page }) => {
 	test.setTimeout(180_000);
 	await newUser(page, 'hookfit');
 	await page.setViewportSize({ width: 360, height: 740 });
@@ -449,27 +450,32 @@ test('on a phone, long hooks wrap in their half and never move the word off cent
 		await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
 	};
 	const fontPx = (l: Locator) => l.evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
-	/** The quiz area inside its padding and any scrollbar: where the answer and the question have to stay. */
+	/** The quiz area inside its border and any scrollbar: where a row's hooks have to stay, 2 px clear. */
 	const content = () =>
 		page.locator('[data-fit-area]').evaluate((e) => {
 			const r = e.getBoundingClientRect();
-			const s = getComputedStyle(e);
-			const left = r.left + e.clientLeft + parseFloat(s.paddingLeft);
-			const right = r.left + e.clientLeft + e.clientWidth - parseFloat(s.paddingRight);
+			const left = r.left + e.clientLeft + 2;
+			const right = r.left + e.clientLeft + e.clientWidth - 2;
 			return { left, right, centre: (left + right) / 2 };
 		});
-	/** A word's hooks, inside the screen and clear of its letters; how far off centre the letters are, and whether a hook cell wraps. */
+	/** A word's hooks, inside the screen and clear of its letters; how far off centre the letters are, and the hooks' size. */
 	async function row(front: Locator, letters: Locator, back: Locator) {
 		const [f, w, b] = await Promise.all([front, letters, back].map((l) => l.boundingBox({ timeout: 1_000 })));
 		if (!f || !w || !b) throw new Error('a row has no box yet');
 		const c = await content();
-		// Within a pixel, inside the area's padding.
+		// Within a pixel.
 		expect(f.x).toBeGreaterThanOrEqual(c.left - 1);
 		expect(b.x + b.width).toBeLessThanOrEqual(c.right + 1);
 		expect(f.x + f.width).toBeLessThanOrEqual(w.x + 0.5);
 		expect(b.x).toBeGreaterThanOrEqual(w.x + w.width - 0.5);
-		const wraps = async (h: Locator, box: { height: number }) => box.height > 1.6 * (await fontPx(h));
-		return { offCentre: Math.abs(w.x + w.width / 2 - c.centre), wraps: (await wraps(front, f)) || (await wraps(back, b)) };
+		const px = await fontPx(front);
+		expect(await fontPx(back)).toBe(px);
+		// One line, all of it inside its cell.
+		for (const [h, at] of [[front, f], [back, b]] as const) {
+			expect(at.height).toBeLessThan(1.6 * px);
+			expect(await h.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+		}
+		return { offCentre: Math.abs(w.x + w.width / 2 - c.centre), hooks: px };
 	}
 
 	// An answer: AT has front hooks enopqrv and back hook e, TA front hook e and back hooks noprx.
@@ -480,25 +486,27 @@ test('on a phone, long hooks wrap in their half and never move the word off cent
 	const at = page.getByRole('listitem').filter({ has: page.locator('[data-answer]').filter({ hasText: /^\W*AT\W*$/ }) });
 	const atRow = () => row(at.locator('[data-hooks="front"]'), at.locator('[data-answer] > span').nth(1), at.locator('[data-hooks="back"]'));
 	const answerPx = () => fontPx(at.locator('[data-answer]'));
-	// Room for every hook beside its word: the word in the middle, nothing wrapping.
+	// Room for every hook beside its word: the word in the middle, the hooks at their size.
 	await expect(async () => {
 		const r = await atRow();
 		expect(r.offCentre).toBeLessThan(1.5);
-		expect(r.wraps).toBe(false);
+		expect(r.hooks).toBe(27);
 		expect(await answerPx()).toBe(36);
 	}).toPass({ timeout: 10_000 });
-	// Front hooks far wider than half: they wrap in their half, the word stays in the middle, and nothing shrinks.
+	// Front hooks far wider than half: they shrink to fit it on one line, and the word stays in the middle at its size.
 	await hookSize(64);
 	await expect(async () => {
 		const r = await atRow();
 		expect(r.offCentre).toBeLessThan(1.5);
-		expect(r.wraps).toBe(true);
+		expect(r.hooks).toBeLessThan(40);
+		// As large as fits, not merely small enough.
+		expect(r.hooks).toBeGreaterThan(24);
 		expect(await answerPx()).toBe(36);
 		expect(await fontPx(page.locator('[data-definition]').first())).toBe(20);
 	}).toPass({ timeout: 10_000 });
 
 	// A Definition card with its word in the question: centred before the reveal, whatever
-	// hooks it is about to show, and still there after; the hooks wrap, nothing shrinks.
+	// hooks it is about to show, and still there after; the hooks alone shrink.
 	await page.goto(
 		await apiCascade(page, {
 			name: 'At definitions',
@@ -508,7 +516,7 @@ test('on a phone, long hooks wrap in their half and never move the word off cent
 	);
 	await expect(page.getByText('1 / 2')).toBeVisible({ timeout: 30_000 });
 	await playerSetting(page, 'Show the word once, with its hooks, in the question', true);
-	await hookSize(96);
+	await hookSize(80);
 	const question = page.locator('[data-question]');
 	const word = question.locator('[data-hooks="front"] + span');
 	const letters = word.locator(':scope > span').nth(1);
@@ -525,7 +533,7 @@ test('on a phone, long hooks wrap in their half and never move the word off cent
 	await expect(page.locator('[data-definition]')).toBeVisible({ timeout: 30_000 });
 	await expect(async () => {
 		const r = await row(question.locator('[data-hooks="front"]'), letters, question.locator('[data-hooks="back"]'));
-		expect(r.wraps).toBe(true);
+		expect(r.hooks).toBeLessThan(80);
 		expect(await centreOff()).toBeLessThan(1);
 		expect(Math.abs((await letters.boundingBox())!.x - before!.x)).toBeLessThan(1);
 		expect(await fontPx(question)).toBe(36);

@@ -79,7 +79,7 @@ export const INFO = {
 		'The Previous, Toggle and Show / Next buttons, and the layout that holds them (the one a phone has). Automatically, they are shown on a touch screen and in a window narrower than the width below; Always shows them at any size, with a mouse too.',
 	buttons_below:
 		'With the buttons shown automatically: the window width, in pixels, below which they are, whatever the pointer. 900 by default.',
-	hook_size: 'The text size of the front and back hooks, and of the probability order, in pixels.',
+	hook_size: 'The text size of the front and back hooks, and of the probability order, in pixels. Hooks with no room at this size are drawn smaller, to stay on one line.',
 	mobile_buttons:
 		'On a phone or tablet. Columns: Previous, Toggle and Show / Next side by side, each a third of the screen, tapped anywhere in its column. Rows: the question, then Previous, Toggle and Show / Next in rows under it, Show / Next at the bottom, nearest your thumb.',
 	mobile_row_px: 'In the rows layout, how tall each of the three rows of buttons is.',
