@@ -92,6 +92,8 @@ for (const orientation of ['portrait', 'landscape'] as const) {
 		await page.waitForTimeout(150);
 		await tapThird(2);
 		await at(page, 2);
+		// The share correct has its decimals on the phone's line too.
+		if (orientation === 'portrait') await expect(footer.getByText('0.00%', { exact: true })).toBeVisible();
 		await page.waitForTimeout(150);
 		await tapThird(0);
 		await at(page, 1);

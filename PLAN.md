@@ -1377,8 +1377,8 @@ as the term of the data model and the API.
     Segment row's, then the sync status's dot and ⌃:
 
     ```
-    37 / 250 · 30 ✓ 7 ✗ 81%
-    4 / 5 · 3 ✓ 1 ✗ 75%
+    37 / 250 · 30 ✓ 7 ✗ 81.08%
+    4 / 5 · 3 ✓ 1 ✗ 75.00%
     Pass 2 · 2 / 3 · 1 ✓ 0 ✗
     ```
 
@@ -1386,9 +1386,9 @@ as the term of the data model and the API.
     gives it, and only a screen reader reads it on the line. The pass is shown
     only from pass 2 on, first, so a drill reads as the segment's second pass; the share
     graded is left out, as the progress line above the bar shows it (the
-    level's, in a segment too); and the share correct is whole, rounded down
-    from the counts, so it never reads as the threshold while it is still
-    below it (79.6% at 80 is a red `79%`). In typed mode the found count, when
+    level's, in a segment too); and the share correct has two decimals, as the
+    sheet and the desktop's bar have it. Where a line is too long for the
+    phone, the pass is cut short, never the figures. In typed mode the found count, when
     shown, takes the score's place. Two rows of figures took two or three
     lines of a phone's height, and the numbers that matter while playing are
     the ones of the quiz being played; the rest are a tap away. A tap on the
@@ -3458,6 +3458,11 @@ has kept its data, so the app is installable and asks to keep that data:
   (not on a phone, where the header has no room for it) and in the offline status; pressing it opens the
   browser's install dialog. It goes once used or installed (`appinstalled`), and
   is never shown inside the installed app.
+- **The height of a page** is `--app-height` (or `--app-min-height`) from
+  `app.css`, never `vh` or `dvh`: `100dvh` in a browser, `100svh` installed.
+  Android's Chrome adds its address bar's 56 px to `dvh` and `vh` in the
+  installed app, which has none, and the player's status bar lay below the
+  screen.
 - **On an iPhone or iPad**, which never offers to install, a one-time tip under
   the header (`InstallTip`) says "To study with no connection, add Acrodont to
   your Home Screen: tap Share, then Add to Home Screen." Dismiss hides it for
@@ -6384,7 +6389,14 @@ Modules:
   given up at a logout, when the account is signed out in another tab, and
   when another tab activates a newer build, whether or not that build takes
   the database); the other tabs read the shared stores and
-  show the leader's status. Where Web Locks is missing, every tab syncs and
+  show the leader's status. **A frozen tab does not keep the lead**: Android's
+  Chrome freezes a tab about a minute after it leaves the screen, and a frozen
+  tab keeps its locks, so a tab gives the lock (or its place in the queue) up at
+  `freeze` and asks for it again at `resume`; and a tab in view that waits asks
+  the leader every `LEADER_CHECK_MS` (3 seconds, on a `BroadcastChannel`)
+  whether it is there, and takes the lock (`steal`) after two questions with no
+  answer, for a tab stopped with no `freeze` event. The tab it was taken from
+  stops leading and waits its turn. Where Web Locks is missing, every tab syncs and
   idempotency keeps that correct, at the cost of duplicate rebase work.
 - **`lib/sync/`**: the sync engine (triggers, push, paged pull, rebase, backoff,
   `401` handling) and the download manager (its own `429` and `Retry-After`

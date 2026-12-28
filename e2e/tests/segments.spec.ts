@@ -70,7 +70,7 @@ test('segments and progression', async ({ page }) => {
 		.poll(bar)
 		.toEqual(['Level 1 of 1', 'Pass 1', '6 / 18 (27.78%)', '3 ✓ 2 ✗ (60.00%)', 'Segment 2 of 4', 'Pass 1', '1 / 5 (0.00%)', '0 ✓ 0 ✗']);
 	// On a phone the bar is one line, for the quiz being played (PLAN.md § Desktop layout): in a
-	// segment, the segment's figures, the share correct whole, and its name only for a screen reader. Nothing runs off the bar, and a tap
+	// segment, the segment's figures, and its name only for a screen reader. Nothing runs off the bar, and a tap
 	// opens the quiz status sheet: the level's figures in full, then the segment's. The resize swaps
 	// the desktop layout for the phone's, which renders the bar again, so each check is retried.
 	const line = page.locator('[data-played-row]');

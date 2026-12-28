@@ -306,6 +306,9 @@ export function startSync(userId: string): () => void {
 			engine = null;
 			downloads = null;
 			syncState.leader = false;
+			// A tab that gives the lead up (frozen, or its lock taken) while a request
+			// was out is told the rest by the tab that leads next.
+			if (syncState.status === 'syncing') syncState.status = 'idle';
 		};
 	});
 	const mine = () => {

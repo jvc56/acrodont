@@ -119,6 +119,25 @@
 	--radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* The height of the screen a page has: `--app-height` for one that fills it
+   exactly, `--app-min-height` for one at least that tall. In a browser they are
+   the usual units. In the installed app they are `svh`: Android's Chrome works
+   `dvh` and `vh` out as the page's height plus its address bar's, which it takes
+   for scrolled away, and the installed app has no address bar to scroll, so a
+   page of `100dvh` was 56 px taller than the screen and its status bar lay below
+   it. `svh` is the page's own height there, keyboard included. Heights are taken
+   from these two, never from `vh` or `dvh` (app-height.test.ts). */
+:root {
+	--app-height: 100dvh;
+	--app-min-height: 100vh;
+}
+@media (display-mode: standalone) {
+	:root {
+		--app-height: 100svh;
+		--app-min-height: 100svh;
+	}
+}
+
 @layer base {
 	* {
 		@apply border-border outline-ring/50;

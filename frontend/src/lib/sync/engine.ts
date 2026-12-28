@@ -506,31 +506,114 @@ export function listenForChanges(engine: SyncEngine, userId: string, deviceId: s
 	};
 }
 
+/** How often a tab in view that waits for the lock asks whether the tab holding it still answers. */
+export const LEADER_CHECK_MS = 3_000;
+/** Questions in a row left unanswered before the lock is taken from the tab that holds it. */
+const LEADER_MISSES = 2;
+
 /**
- * Runs `lead` while this tab holds the account's sync lock, for the tab's
- * life; where Web Locks is missing, every tab leads. The function returned
- * gives the lock up, or, while this tab is still waiting for it, takes back
- * the request: left queued, it would be granted later and lead for an account
- * this tab no longer runs as, keeping the lock from the tab that does.
+ * Runs `lead` while this tab holds the account's sync lock; where Web Locks
+ * is missing, every tab leads. The function returned gives the lock up, or,
+ * while this tab is still waiting for it, takes back the request: left
+ * queued, it would be granted later and lead for an account this tab no longer
+ * runs as, keeping the lock from the tab that does.
+ *
+ * A frozen tab keeps the locks it holds and runs nothing, and Android's Chrome
+ * freezes a tab about a minute after it leaves the screen: the lock stayed
+ * with it, and no tab opened since could sync until that one was closed. So:
+ *
+ * - a tab being frozen gives the lock up, or its place in the queue (it could
+ *   be granted there too), and asks again when it runs again;
+ * - a tab stopped with no word of it (a suspended process) is asked, by the
+ *   tab in view, whether it is there, and the lock is taken from one that
+ *   leaves two questions unanswered. A hidden tab that runs does answer: its
+ *   timers are slowed, not its messages. The tab it was taken from learns so
+ *   when it runs again, stops leading and waits its turn. What it had under
+ *   way until then is what two tabs without Web Locks do, which idempotency
+ *   keeps correct.
  */
 export function electLeader(userId: string, lead: () => () => void): () => void {
 	const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
 	if (!locks) return lead();
-	let release: (() => void) | null = null;
-	let stopLeading: (() => void) | null = null;
-	const waiting = new AbortController();
-	locks
-		.request(`acrodont-sync-${userId}`, { signal: waiting.signal }, () => {
-			// Granted in the same moment it was taken back.
-			if (waiting.signal.aborted) return;
-			stopLeading = lead();
-			return new Promise<void>((r) => (release = r));
-		})
-		// The request taken back while it waited.
-		.catch(() => undefined);
+	const name = `acrodont-sync-${userId}`;
+	const doc = typeof document !== 'undefined' ? document : null;
+	const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(`acrodont-lead-${userId}`) : null;
+	let leading = false;
+	let unanswered = 0;
+	/** Gives up this tab's lock or its place in the queue; null while it has neither. */
+	let leave: (() => void) | null = null;
+
+	const join = (steal = false) => {
+		const waiting = new AbortController();
+		let stopLeading: (() => void) | null = null;
+		let release: (() => void) | null = null;
+		let left = false;
+		const stop = () => {
+			if (!stopLeading) return;
+			leading = false;
+			stopLeading();
+			stopLeading = null;
+		};
+		leave = () => {
+			left = true;
+			leave = null;
+			waiting.abort();
+			stop();
+			release?.();
+		};
+		unanswered = 0;
+		locks
+			// A request that takes the lock is never queued, and may carry no signal.
+			.request(name, steal ? { steal } : { signal: waiting.signal }, () => {
+				// Granted in the same moment it was taken back.
+				if (left) return;
+				stopLeading = lead();
+				leading = true;
+				return new Promise<void>((r) => (release = r));
+			})
+			.catch(() => {
+				// The request taken back while it waited, or, for a tab that led, the
+				// lock taken from it: it stops, and waits its turn.
+				if (left || !stopLeading) return;
+				stop();
+				join();
+			});
+	};
+
+	if (channel)
+		channel.onmessage = (ev) => {
+			if (ev.data === 'there?') {
+				if (leading) channel.postMessage('here');
+			} else if (ev.data === 'here') unanswered = 0;
+		};
+	const check = () => {
+		if (!channel || !leave || leading) return;
+		// Only for the tab being used: a hidden one can wait.
+		if (doc && doc.visibilityState !== 'visible') {
+			unanswered = 0;
+			return;
+		}
+		if (unanswered >= LEADER_MISSES) {
+			leave();
+			join(true);
+			return;
+		}
+		unanswered += 1;
+		channel.postMessage('there?');
+	};
+	const freeze = () => leave?.();
+	const resume = () => {
+		if (!leave) join();
+	};
+	const interval = setInterval(check, LEADER_CHECK_MS);
+	doc?.addEventListener('freeze', freeze);
+	doc?.addEventListener('resume', resume);
+	join();
 	return () => {
-		waiting.abort();
-		stopLeading?.();
-		release?.();
+		clearInterval(interval);
+		doc?.removeEventListener('freeze', freeze);
+		doc?.removeEventListener('resume', resume);
+		channel?.close();
+		leave?.();
 	};
 }

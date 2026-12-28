@@ -83,7 +83,7 @@
 	<title>{title}</title>
 </svelte:head>
 
-<div class="min-h-screen bg-background text-foreground">
+<div class="min-h-(--app-min-height) bg-background text-foreground">
 	{#if updates.ready && !updates.updatedElsewhere}
 		<p role="status" class="bg-muted px-4 py-2 text-center text-sm">
 			A new version is ready.

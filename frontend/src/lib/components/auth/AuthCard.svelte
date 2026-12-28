@@ -10,7 +10,7 @@
 	} = $props();
 </script>
 
-<main class="flex min-h-screen items-center justify-center p-4">
+<main class="flex min-h-(--app-min-height) items-center justify-center p-4">
 	<Card.Root class="w-full max-w-sm">
 		<Card.Header>
 			<Card.Title class="text-xl">{title}</Card.Title>

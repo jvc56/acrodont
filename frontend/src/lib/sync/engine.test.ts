@@ -14,7 +14,7 @@ import * as view from '$lib/local/view';
 import type { RwTx } from '$lib/local/view';
 import { bindUser, USER_HEADER } from '$lib/api';
 import { DownloadManager, type DownloadApi } from './downloads';
-import { electLeader, listenForChanges, REFUSED_RETRY_MS, STREAM_REOPEN_MS, SyncEngine, transportFor, type EngineHooks, type SyncStatus } from './engine';
+import { electLeader, LEADER_CHECK_MS, listenForChanges, REFUSED_RETRY_MS, STREAM_REOPEN_MS, SyncEngine, transportFor, type EngineHooks, type SyncStatus } from './engine';
 import type { Notice } from './notices';
 import type { Reply, SyncRequest, SyncResponse } from './protocol';
 import { newOutcome, replayHeld } from './rebase';
@@ -2218,14 +2218,16 @@ describe('authentication while offline', () => {
 
 /** Web Locks as far as the election uses them: one holder a name, the rest queued in order. */
 class FakeLocks {
-	private held = new Set<string>();
+	/** Each name's holder, by how its request is refused when the lock is taken from it. */
+	private held = new Map<string, (e: unknown) => void>();
 	private queue: { name: string; grant: () => void; signal?: AbortSignal }[] = [];
 
-	request(name: string, options: { signal?: AbortSignal }, callback: () => Promise<void> | void): Promise<void> {
+	request(name: string, options: { signal?: AbortSignal; steal?: boolean }, callback: () => Promise<void> | void): Promise<void> {
 		return new Promise<void>((resolve, reject) => {
 			const grant = () => {
-				this.held.add(name);
+				this.held.set(name, reject);
 				void Promise.resolve(callback()).then(() => {
+					if (this.held.get(name) !== reject) return;
 					this.held.delete(name);
 					resolve();
 					this.next(name);
@@ -2237,7 +2239,10 @@ class FakeLocks {
 				this.queue.splice(i, 1);
 				reject(new DOMException('The request was aborted.', 'AbortError'));
 			});
-			if (this.held.has(name)) this.queue.push({ name, grant, signal: options.signal });
+			if (options.steal) {
+				this.held.get(name)?.(new DOMException('The lock was taken.', 'AbortError'));
+				grant();
+			} else if (this.held.has(name)) this.queue.push({ name, grant, signal: options.signal });
 			else grant();
 		});
 	}
@@ -2281,6 +2286,115 @@ describe('the leader election', () => {
 			third();
 			await tick();
 			expect(leading).toEqual([]);
+		});
+	});
+
+	/** A tab with a document of its own, which the test freezes, resumes and hides. */
+	const tabs = () => {
+		const leading: string[] = [];
+		const stops: (() => void)[] = [];
+		const open = (name: string) => {
+			const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+			// electLeader reads its document once, as it starts.
+			vi.stubGlobal('document', doc);
+			const stop = electLeader(USER, () => {
+				leading.push(name);
+				return () => leading.splice(leading.indexOf(name), 1);
+			});
+			stops.push(stop);
+			return { doc, stop, fire: (type: string) => doc.dispatchEvent(new Event(type)) };
+		};
+		const close = () => {
+			for (const stop of stops) stop();
+			vi.unstubAllGlobals();
+			vi.useRealTimers();
+		};
+		return { leading, open, close };
+	};
+	/** `n` of the waiting tab's checks, each with the time a channel's message takes. */
+	const checks = async (n: number) => {
+		for (let i = 0; i < n; i++) {
+			vi.advanceTimersByTime(LEADER_CHECK_MS);
+			await new Promise<void>((r) => setTimeout(r, 20));
+		}
+	};
+
+	it('a tab being frozen gives the lead up, or its place in the queue, and waits its turn once it runs again', async () => {
+		await withLocks(async () => {
+			const t = tabs();
+			try {
+				const first = t.open('first');
+				const second = t.open('second');
+				const third = t.open('third');
+				await tick();
+				expect(t.leading).toEqual(['first']);
+				// The waiting tab too: the lock granted to it now would be as lost.
+				second.fire('freeze');
+				first.fire('freeze');
+				await tick();
+				expect(t.leading).toEqual(['third']);
+				first.fire('resume');
+				await tick();
+				expect(t.leading).toEqual(['third']);
+				third.stop();
+				await tick();
+				expect(t.leading).toEqual(['first']);
+				// Stopped, a tab asks for nothing when it is resumed.
+				first.stop();
+				first.fire('resume');
+				await tick();
+				expect(t.leading).toEqual([]);
+			} finally {
+				t.close();
+			}
+		});
+	});
+
+	it('the tab in view takes the lead from a tab that no longer answers, never from one that does, and never while hidden', async () => {
+		await withLocks(async () => {
+			vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+			const t = tabs();
+			try {
+				// A tab suspended with no word of it: it holds the lock, and answers nothing.
+				let told = false;
+				navigator.locks.request(`acrodont-sync-${USER}`, { signal: new AbortController().signal }, () => new Promise<void>(() => undefined)).catch(() => (told = true));
+				const waiting = t.open('waiting');
+				waiting.doc.visibilityState = 'hidden';
+				await checks(5);
+				expect(t.leading).toEqual([]);
+				waiting.doc.visibilityState = 'visible';
+				await checks(2);
+				expect(t.leading).toEqual([]);
+				await checks(1);
+				expect(t.leading).toEqual(['waiting']);
+				expect(told).toBe(true);
+				// It answers, so the next tab leaves the lead with it.
+				t.open('next');
+				await checks(6);
+				expect(t.leading).toEqual(['waiting']);
+			} finally {
+				t.close();
+			}
+		});
+	});
+
+	it('a tab whose lock was taken stops leading and waits its turn', async () => {
+		await withLocks(async () => {
+			const t = tabs();
+			try {
+				t.open('first');
+				await tick();
+				expect(t.leading).toEqual(['first']);
+				let release = () => {};
+				void navigator.locks.request(`acrodont-sync-${USER}`, { steal: true }, () => new Promise<void>((r) => (release = r)));
+				await tick();
+				expect(t.leading).toEqual([]);
+				release();
+				await tick();
+				expect(t.leading).toEqual(['first']);
+			} finally {
+				t.close();
+			}
 		});
 	});
 });
