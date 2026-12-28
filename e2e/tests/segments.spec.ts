@@ -160,3 +160,20 @@ test('segments and progression', async ({ page }) => {
 		/^Level 2: [\d.]+%, and 80% is needed to clear\. Level 2 is reshuffled and waiting\. Down to Level 3 with 2 missed questions\.$/
 	);
 });
+
+test('the last segment is drilled like the others, and then the pass finishes', async ({ page }) => {
+	await newUser(page, 'lastseg');
+	await page.goto(await apiCascade(page, { name: 'Last segment', filters: lengths(7, 7), segment_size: 10 }));
+	const segment = page.locator('[data-status-rows] [data-status-row="segment"]');
+	await expect(segment).toContainText('Segment 1 of 2', { timeout: 30_000 });
+	expect(await playLevel(page, () => false)).toBe('Segment 1 of 2 done, nothing missed. On to segment 2.');
+	expect(await playLevel(page, (i) => i < 2)).toBe('Segment 2 of 2 done, 2 missed. Now drilling them.');
+	await expect(segment).toContainText('Segment 2 of 2');
+	expect(await playLevel(page, (i) => i === 0)).toBe('Drill: 50%. Now drilling its 1 missed question.');
+	expect(await playLevel(page, () => false)).toBe('Drill done. Level 1: 88%. Reshuffled, and its 2 missed questions are now Level 2.');
+	// The server took all of it: the new level is there on a fresh load.
+	await expect(page.getByText('Synced', { exact: true })).toBeVisible({ timeout: 15_000 });
+	await page.reload();
+	await expect(page.getByText('Level 2 of 2')).toBeVisible({ timeout: 30_000 });
+	await expect(page.getByText('1 / 2')).toBeVisible();
+});

@@ -307,9 +307,10 @@ class Cascade:
         # already drilled on another device is duplicate_segment.
         self.check_attempt(q, op)
         end = op["segment_end"]
-        s = q.segment_size
+        s = q.effective_size()
         count = len(q.idx)
-        if q.segment_chain or s == 0 or end % s != 0 or not (0 < end < count):
+        # A boundary inside the quiz, or the count itself: the last run's end.
+        if s == 0 or not (0 < end <= count) or (end != count and end % s != 0):
             raise Rejected("bad_segment")
         for other in self.quizzes.values():
             if (other.origin == "segment" and other.origin_quiz_id == q.id
@@ -334,8 +335,9 @@ class Cascade:
             result["new_quiz_questions_hash"] = str(questions_hash(created.idx))
         else:
             result["outcome"] = "continued"
-        q.cursor = end
-        q.run_start = end
+        # The next run's first card; after the last run, the attempt's last
+        # card, where only the finish is left to make.
+        q.cursor = q.run_start = end if end < count else count - 1
         return result
 
     def op_restore_quiz(self, op):

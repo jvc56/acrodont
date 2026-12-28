@@ -427,13 +427,17 @@ describe('the player', () => {
 			if (q.level === 1 && p.v.card!.pos % 5 === 0) await p.toggle();
 			await p.showNext();
 			if (p.v.banner) banners.push(p.v.banner);
-			if (p.v.banner?.startsWith('Level 1:')) break;
+			if (p.v.banner?.includes('Level 1:')) break;
 		}
+		// The last segment's miss is drilled like any other's; the pass then finishes by itself.
 		expect(banners).toEqual([
 			'Segment 1 of 2 done, 1 missed. Now drilling them.',
 			'Drill done. Back to Level 1, segment 2 of 2.',
-			'Level 1: 80%. Reshuffled, and its 2 missed questions are now Level 2.'
+			'Segment 2 of 2 done, 1 missed. Now drilling them.',
+			'Drill done. Level 1: 80%. Reshuffled, and its 2 missed questions are now Level 2.'
 		]);
+		expect((await ops()).filter((t) => t.startsWith('finish'))).toEqual(['finish_segment', 'finish', 'finish_segment', 'finish', 'finish']);
+		expect(p.v.quiz).toMatchObject({ level: 2, question_count: 2, segment_chain: false });
 		// The Segment row counts within the segment; the drill of its one miss is the segment's
 		// second pass, with the Level row still on Level 1, which waits at the next segment.
 		expect(bars).toEqual([
@@ -447,8 +451,63 @@ describe('the player', () => {
 			'L1 · segment 2/2 pass 1 · 2/5 · 0✓ 1✗',
 			'L1 · segment 2/2 pass 1 · 3/5 · 1✓ 1✗',
 			'L1 · segment 2/2 pass 1 · 4/5 · 2✓ 1✗',
-			'L1 · segment 2/2 pass 1 · 5/5 · 3✓ 1✗'
+			'L1 · segment 2/2 pass 1 · 5/5 · 3✓ 1✗',
+			'L1 (waiting) · segment 2/2 pass 2 · 1/1 · 0✓ 0✗'
 		]);
+	});
+
+	/** Plays the quiz shown to its last card, missing the cards `miss` picks; stops once its last card is moved on from. */
+	async function playThrough(p: Player, miss: (pos: number) => boolean) {
+		const quiz = p.v.quiz!;
+		const end = quiz.level === 1 && p.v.bar?.segment ? quiz.run_start + p.v.bar.segment.length : quiz.question_count;
+		for (;;) {
+			const pos = p.v.card!.pos;
+			await p.showNext();
+			if (miss(pos)) await p.toggle();
+			await p.showNext();
+			if (pos + 1 === end) return;
+		}
+	}
+
+	it('a last segment with nothing missed finishes the pass at once', async () => {
+		await cascade(7, { segment_size: 5 });
+		const p = player();
+		await p.load();
+		await playThrough(p, (i) => i === 0);
+		await playThrough(p, () => false); // the drill
+		await playThrough(p, () => false); // segment 2
+		expect(p.v.banner).toBe('Level 1: 85%. Reshuffled, and its 1 missed question is now Level 2.');
+	});
+
+	it('a last segment whose drill was deleted is not drilled again: Next on the last card finishes the pass', async () => {
+		await cascade(7, { segment_size: 5 });
+		const p = player();
+		await p.load();
+		await playThrough(p, () => false);
+		await playThrough(p, (i) => i === 5);
+		expect(p.v.banner).toBe('Segment 2 of 2 done, 1 missed. Now drilling them.');
+		await applyLocally(db, { type: 'trash_quiz', quiz_id: p.v.quiz!.id });
+		await p.load();
+		// Its last card, with the grade it has.
+		expect(p.v.card).toMatchObject({ pos: 6, revealed: true, grade: 'correct' });
+		await p.showNext();
+		expect(p.v.banner).toBe('Level 1: 85%. Reshuffled, and its 1 missed question is now Level 2.');
+	});
+
+	it('segments turned on in the last stretch of a pass with none behind it: the finish alone takes its misses down', async () => {
+		await cascade(12);
+		const p = player();
+		await p.load();
+		for (let i = 0; i < 11; i++) {
+			await p.showNext();
+			if (i === 0) await p.toggle();
+			await p.showNext();
+		}
+		await applyLocally(db, { type: 'set_cascade_options', cascade_id: C, segment_size: 5 });
+		await p.load();
+		await p.showNext();
+		await p.showNext();
+		expect(p.v.banner).toBe('Level 1: 91%. Reshuffled, and its 1 missed question is now Level 2.');
 	});
 
 	it('a card whose key never arrived needs a connection, emits nothing, and the run cannot finish', async () => {
@@ -708,6 +767,35 @@ describe('the player', () => {
 		expect(p.v.storage).toBe(false);
 		expect(await ops()).toEqual(['grade', 'finish']);
 		expect(p.v.banner).not.toBeNull();
+	});
+
+	it('the finish that follows the last segment’s drill, with no room for it, is made by Try again', async () => {
+		await cascade(7, { segment_size: 5 });
+		// The device fills once the drill's finish is saved: only the finish it leads to fails.
+		let full = false;
+		let left = Infinity;
+		const p = new Player(db, C, {
+			ensure: async () => undefined,
+			seed: () => '777',
+			afterWrite: () => (full = --left === 0)
+		});
+		await p.load();
+		await playThrough(p, () => false);
+		await playThrough(p, (i) => i === 6);
+		const real = db.transaction.bind(db);
+		(db as unknown as { transaction: typeof real }).transaction = ((...a: Parameters<typeof real>) => {
+			if (full && a[1] === 'readwrite') throw new DOMException('full', 'QuotaExceededError');
+			return real(...a);
+		}) as typeof real;
+		left = 2; // the drill's one grade, and its finish
+		await playThrough(p, () => false);
+		expect(p.v.storage).toBe(true);
+		expect((await ops()).filter((t) => t === 'finish')).toHaveLength(1);
+		(db as unknown as { transaction: typeof real }).transaction = real;
+		await p.retryStorage();
+		expect(p.v.storage).toBe(false);
+		expect((await ops()).filter((t) => t === 'finish')).toHaveLength(2);
+		expect(p.v.banner).toBe('Drill done. Level 1: 85%. Reshuffled, and its 1 missed question is now Level 2.');
 	});
 });
 

@@ -563,7 +563,7 @@ async fn finish_segment(conn: &mut PgConnection, ctx: &Ctx, op: &IncomingOp) -> 
         "UPDATE quizzes SET cursor = $2, run_start = $2, cursor_moved_at = $3, cursor_device_id = $4,
                             last_activity_at = greatest(last_activity_at, $3), updated_seq = $5 WHERE id = $1",
         quiz,
-        end as i32,
+        rules::after_segment(&l.quiz, end) as i32,
         at,
         ctx.device,
         ctx.seq

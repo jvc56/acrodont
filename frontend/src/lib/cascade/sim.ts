@@ -7,6 +7,7 @@ import {
 	checkDeepest,
 	checkLive,
 	checkMoveCursor,
+	afterSegment,
 	checkSegmentEnd,
 	checkSegmentPastCursor,
 	checkSegmentSize,
@@ -257,8 +258,7 @@ export class SimCascade {
 					out.new_quiz_question_count = c;
 					out.new_quiz_questions_hash = h;
 				} else out.outcome = 'continued';
-				q.state.cursor = op.segment_end;
-				q.state.run_start = op.segment_end;
+				q.state.cursor = q.state.run_start = afterSegment(q.state, op.segment_end);
 				return out;
 			}
 			case 'restore_quiz': {

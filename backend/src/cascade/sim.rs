@@ -275,8 +275,9 @@ impl SimCascade {
                     SegmentResult::Continued => out.outcome = Some("continued".into()),
                 }
                 let pq = self.quizzes.get_mut(quiz).unwrap();
-                pq.state.cursor = *segment_end;
-                pq.state.run_start = *segment_end;
+                let next = rules::after_segment(&pq.state, *segment_end);
+                pq.state.cursor = next;
+                pq.state.run_start = next;
                 Ok(out)
             }
             Op::RestoreQuiz { quiz, shuffle_seed } => {
