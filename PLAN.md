@@ -6395,7 +6395,8 @@ Modules:
   `freeze` and asks for it again at `resume`; and a tab in view that waits asks
   the leader every `LEADER_CHECK_MS` (3 seconds, on a `BroadcastChannel`)
   whether it is there, and takes the lock (`steal`) after two questions with no
-  answer, for a tab stopped with no `freeze` event. The tab it was taken from
+  answer, for a tab stopped with no `freeze` event. The leader answers from a
+  timer, which a frozen tab does not run, though it is still handed messages. The tab it was taken from
   stops leading and waits its turn. Where Web Locks is missing, every tab syncs and
   idempotency keeps that correct, at the cost of duplicate rebase work.
 - **`lib/sync/`**: the sync engine (triggers, push, paged pull, rebase, backoff,

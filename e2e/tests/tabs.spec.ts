@@ -116,29 +116,37 @@ test('switching accounts in another tab', async ({ context }, testInfo) => {
 	void PASSWORD;
 });
 
-test('a tab frozen while it leads the syncing does not keep the others from it', async ({ context, browserName }) => {
-	// Freezing a page is Chromium's; so is the browser that froze the tab (Chrome on Android).
-	test.skip(browserName !== 'chromium', 'no way to freeze a page');
+test('a tab frozen while it leads the syncing hands it to the tab in use', async ({ context }) => {
 	const a = await context.newPage();
 	await newUser(a, 'frz');
 	const player = await createCascade(a, { name: 'Frozen' });
 	await a.goto('/cascades');
 	await expect(a.getByText('Synced')).toBeVisible({ timeout: 30_000 });
 	const b = await context.newPage();
+	// Only the tab that leads sends a sync.
+	let sent = 0;
+	b.on('request', (r) => {
+		if (new URL(r.url()).pathname === '/api/sync') sent += 1;
+	});
 	await b.goto(player);
 	await expect(b.getByText(/^1 \/ \d+$/).first()).toBeVisible({ timeout: 30_000 });
-	// Playwright's pages are never hidden, so the page is given no `freeze` event: this is
-	// the tab stopped with no word of it, whose lock the tab in view takes.
-	const cdp = await context.newCDPSession(a);
-	await cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
+	expect(sent).toBe(0);
+	// A page here is never hidden, and a browser freezes only hidden ones: the event is given it by hand.
+	await a.evaluate(() => document.dispatchEvent(new Event('freeze')));
+	await expect.poll(() => sent, { timeout: 10_000 }).toBeGreaterThan(0);
+	// The grade is saved as the next card comes up.
+	const before = sent;
 	await press(b, 'Space');
 	await expect(b.locator('[data-grade="correct"]')).toBeVisible();
-	await expect.poll(() => outboxCount(b, 'grade'), { timeout: 5_000 }).toBe(1);
-	await expect.poll(() => outboxCount(b), { timeout: 30_000 }).toBe(0);
-	// Running again, it learns that it no longer leads, and both go on.
-	await cdp.send('Page.setWebLifecycleState', { state: 'active' });
 	await press(b, 'Space');
+	await expect(b.getByText(/^2 \/ \d+$/).first()).toBeVisible();
+	await expect.poll(() => sent, { timeout: 10_000 }).toBeGreaterThan(before);
 	await expect.poll(() => outboxCount(b), { timeout: 30_000 }).toBe(0);
+	// Running again, the first tab waits its turn, and leads once the other is closed.
+	await a.evaluate(() => document.dispatchEvent(new Event('resume')));
+	const leads = a.waitForRequest((r) => new URL(r.url()).pathname === '/api/sync', { timeout: 30_000 });
+	await b.close();
+	await leads;
 	await expect(a.getByText('Synced')).toBeVisible({ timeout: 30_000 });
 });
 

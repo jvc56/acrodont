@@ -2311,11 +2311,12 @@ describe('the leader election', () => {
 		};
 		return { leading, open, close };
 	};
+	const realTimeout = globalThis.setTimeout;
 	/** `n` of the waiting tab's checks, each with the time a channel's message takes. */
 	const checks = async (n: number) => {
 		for (let i = 0; i < n; i++) {
 			vi.advanceTimersByTime(LEADER_CHECK_MS);
-			await new Promise<void>((r) => setTimeout(r, 20));
+			await new Promise<void>((r) => realTimeout(r, 20));
 		}
 	};
 
@@ -2372,6 +2373,24 @@ describe('the leader election', () => {
 				t.open('next');
 				await checks(6);
 				expect(t.leading).toEqual(['waiting']);
+			} finally {
+				t.close();
+			}
+		});
+	});
+
+	it('a leader that is handed its messages but runs no timer, as a frozen tab, does not count as there', async () => {
+		await withLocks(async () => {
+			vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+			const t = tabs();
+			try {
+				t.open('first');
+				t.open('second');
+				await checks(4);
+				expect(t.leading).toEqual(['first']);
+				vi.stubGlobal('setTimeout', () => 0);
+				await checks(4);
+				expect(t.leading).toEqual(['second']);
 			} finally {
 				t.close();
 			}

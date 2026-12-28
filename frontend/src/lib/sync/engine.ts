@@ -526,8 +526,9 @@ const LEADER_MISSES = 2;
  *   be granted there too), and asks again when it runs again;
  * - a tab stopped with no word of it (a suspended process) is asked, by the
  *   tab in view, whether it is there, and the lock is taken from one that
- *   leaves two questions unanswered. A hidden tab that runs does answer: its
- *   timers are slowed, not its messages. The tab it was taken from learns so
+ *   leaves two questions unanswered. The answer is given from a timer: a
+ *   frozen tab is still handed its messages, but runs no timer, and a hidden
+ *   tab that runs has its own late by a second. The tab it was taken from learns so
  *   when it runs again, stops leading and waits its turn. What it had under
  *   way until then is what two tabs without Web Locks do, which idempotency
  *   keeps correct.
@@ -583,7 +584,7 @@ export function electLeader(userId: string, lead: () => () => void): () => void 
 	if (channel)
 		channel.onmessage = (ev) => {
 			if (ev.data === 'there?') {
-				if (leading) channel.postMessage('here');
+				if (leading) setTimeout(() => leading && channel.postMessage('here'), 0);
 			} else if (ev.data === 'here') unanswered = 0;
 		};
 	const check = () => {
@@ -613,7 +614,7 @@ export function electLeader(userId: string, lead: () => () => void): () => void 
 		clearInterval(interval);
 		doc?.removeEventListener('freeze', freeze);
 		doc?.removeEventListener('resume', resume);
-		channel?.close();
 		leave?.();
+		channel?.close();
 	};
 }
