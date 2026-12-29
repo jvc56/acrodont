@@ -165,10 +165,20 @@ export function checkMoveCursor(o: Opts, q: QuizState, position: number) {
 	if (position < q.run_start || position >= limit) throw new Rejected('bad_cursor');
 }
 
+/** A multiple of a segmented quiz's size inside it or, for the last run, its question count. */
 export function checkSegmentEnd(o: Opts, q: QuizState, end: number) {
-	const s = o.segment_size;
-	if (q.segment_chain || s === 0 || end % s !== 0 || end === 0 || end >= q.question_count)
+	const s = effectiveSegmentSize(o, q);
+	if (s === 0 || end === 0 || end > q.question_count || (end < q.question_count && end % s !== 0))
 		throw new Rejected('bad_segment');
+}
+
+/**
+ * Where a finished run leaves the cursor and `run_start`: the next run's first
+ * card, or after the last run the attempt's last card, since the cursor is
+ * always a card. Only the finish is left to make there.
+ */
+export function afterSegment(q: QuizState, end: number): number {
+	return Math.min(end, q.question_count - 1);
 }
 
 export function checkSegmentPastCursor(q: QuizState, end: number) {
@@ -241,7 +251,7 @@ export function finish(c: CascadeState, q: QuizState, correct: number, misses: n
 	};
 }
 
-/** The last question of a run that is not the last run. */
+/** The last question of a run. After the last run the attempt itself is still to be finished, with `finish`. */
 export function finishSegment(c: CascadeState, q: QuizState, runMisses: number[], end: number, seed: bigint): SegmentResult {
 	if (runMisses.length === 0) return { kind: 'continued' };
 	const n: NewQuiz = {

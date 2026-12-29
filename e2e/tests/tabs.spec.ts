@@ -116,6 +116,40 @@ test('switching accounts in another tab', async ({ context }, testInfo) => {
 	void PASSWORD;
 });
 
+test('a tab frozen while it leads the syncing hands it to the tab in use', async ({ context }) => {
+	const a = await context.newPage();
+	await newUser(a, 'frz');
+	const player = await createCascade(a, { name: 'Frozen' });
+	await a.goto('/cascades');
+	await expect(a.getByText('Synced')).toBeVisible({ timeout: 30_000 });
+	const b = await context.newPage();
+	// Only the tab that leads sends a sync.
+	let sent = 0;
+	b.on('request', (r) => {
+		if (new URL(r.url()).pathname === '/api/sync') sent += 1;
+	});
+	await b.goto(player);
+	await expect(b.getByText(/^1 \/ \d+$/).first()).toBeVisible({ timeout: 30_000 });
+	expect(sent).toBe(0);
+	// A page here is never hidden, and a browser freezes only hidden ones: the event is given it by hand.
+	await a.evaluate(() => document.dispatchEvent(new Event('freeze')));
+	await expect.poll(() => sent, { timeout: 10_000 }).toBeGreaterThan(0);
+	// The grade is saved as the next card comes up.
+	const before = sent;
+	await press(b, 'Space');
+	await expect(b.locator('[data-grade="correct"]')).toBeVisible();
+	await press(b, 'Space');
+	await expect(b.getByText(/^2 \/ \d+$/).first()).toBeVisible();
+	await expect.poll(() => sent, { timeout: 10_000 }).toBeGreaterThan(before);
+	await expect.poll(() => outboxCount(b), { timeout: 30_000 }).toBe(0);
+	// Running again, the first tab waits its turn, and leads once the other is closed.
+	await a.evaluate(() => document.dispatchEvent(new Event('resume')));
+	const leads = a.waitForRequest((r) => new URL(r.url()).pathname === '/api/sync', { timeout: 30_000 });
+	await b.close();
+	await leads;
+	await expect(a.getByText('Synced')).toBeVisible({ timeout: 30_000 });
+});
+
 test('deleting the account', async ({ browser, baseURL }) => {
 	test.setTimeout(180_000);
 	const ctx = await browser.newContext({ baseURL });

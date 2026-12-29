@@ -295,6 +295,52 @@ def scenarios():
     v.finish(v.source)
     out.append(v)
 
+    v = Vector("the last run's misses are drilled before the finish", [SEG, "the last run"], count=12, opts=(5, "ladder"))
+    v.play(v.source, "CCCCM")
+    chain, _ = v.finish_segment(v.source, 5)
+    v.play(chain, "C")
+    v.finish(chain)
+    v.play(v.source, "CCCCC")
+    v.finish_segment(v.source, 10)
+    v.play(v.source, "MM")
+    last, _ = v.finish_segment(v.source, 12)  # ends at the count: the Source quiz waits at its last card
+    v.finish_segment(v.source, 12, expect="duplicate_segment")
+    v.finish(v.source, expect="not_deepest")
+    v.play(last, "CM")
+    last2, _ = v.finish(last)
+    v.play(last2, "C")
+    v.finish(last2)  # back up, with nothing left but the finish
+    v.finish_segment(v.source, 12, expect="duplicate_segment")
+    l2, _ = v.finish(v.source)  # it still sees every miss: run 1's one and the last run's two
+    v.play(l2, "CCC")
+    v.finish(l2)
+    v.play(v.source, "CCCCC")
+    v.finish_segment(v.source, 5)
+    v.play(v.source, "CCCCC")
+    v.finish_segment(v.source, 10)
+    v.play(v.source, "CC")
+    v.finish_segment(v.source, 12)  # nothing missed in the last run: nothing made, and the finish completes
+    v.finish(v.source)
+    out.append(v)
+
+    v = Vector("the last run at Level 2, and its drill deleted", [SEG, "the last run", "deleting a level"],
+               count=20, opts=(5, "drill"))
+    v.op({"type": "set_cascade_options", "segment_size": 0})
+    v.play(v.source, "C" * 12 + "M" * 8)
+    l2, _ = v.finish(v.source)
+    v.op({"type": "set_cascade_options", "segment_size": 5})
+    v.play(l2, "CCCCC")
+    v.finish_segment(l2, 5)
+    v.play(l2, "CMM")
+    last, _ = v.finish_segment(l2, 8)
+    v.finish_segment(last, 2, expect="bad_segment")  # a chain has no runs, a last one included
+    v.op({"type": "trash_quiz", "quiz": last})
+    v.finish_segment(l2, 8, expect="duplicate_segment")  # drilled once, deleted or not
+    v.op({"type": "set_cascade_options", "segment_size": 8})  # no longer segmented
+    v.finish_segment(l2, 8, expect="bad_segment")
+    v.finish(l2)  # replaced by its own two misses
+    out.append(v)
+
     v = Vector("segment descent in a drill cascade", [SEG, PROG], count=10, opts=(5, "drill"))
     v.play(v.source, "CCCCM")
     chain, _ = v.finish_segment(v.source, 5)
@@ -382,7 +428,8 @@ def scenarios():
     v.finish_segment(v.source, 5, expect="bad_segment")
     v.finish_segment(v.source, 10, expect="ungraded")
     v.finish_segment(v.source, 7, expect="bad_segment")
-    v.finish_segment(v.source, 20, expect="bad_segment")
+    v.finish_segment(v.source, 20, expect="ungraded")  # the last run's end, but its cards are to come
+    v.finish_segment(v.source, 25, expect="bad_segment")  # past the last card
     out.append(v)
 
     # -- Options ----------------------------------------------------------------------
@@ -581,6 +628,10 @@ def random_sequences(n_seqs=40, n_steps=160):
                 if all(pos[i] in q.grades for i in range(q.run_start, end)) and (p + 1 == end):
                     if nb is not None:
                         v.finish_segment(q.id, nb, expect=None)
+                    elif (q.effective_size() and any(q.grades[pos[i]] == "missed" for i in range(q.run_start, end))
+                          and not any(o.origin_quiz_id == q.id and o.origin_attempt == q.attempt
+                                      and o.origin_segment_end == end for o in c.quizzes.values())):
+                        v.finish_segment(q.id, end, expect=None)  # the last run's misses, once
                     else:
                         v.finish(q.id, expect=None)
                 else:

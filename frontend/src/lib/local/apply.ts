@@ -12,6 +12,7 @@ import {
 	checkDeepest,
 	checkLive,
 	checkMoveCursor,
+	afterSegment,
 	checkSegmentEnd,
 	checkSegmentPastCursor,
 	checkSegmentSize,
@@ -406,8 +407,8 @@ export async function applyOp(tx: RwTx, op: WireOp, ctx: ApplyCtx): Promise<Loca
 			}
 			await putQuiz(tx, {
 				...q,
-				cursor: end,
-				run_start: end,
+				cursor: afterSegment(qs, end),
+				run_start: afterSegment(qs, end),
 				cursor_moved_at: at,
 				cursor_device_id: ctx.device_id,
 				last_activity_at: later(q.last_activity_at, at)

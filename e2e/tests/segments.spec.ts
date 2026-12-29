@@ -70,7 +70,7 @@ test('segments and progression', async ({ page }) => {
 		.poll(bar)
 		.toEqual(['Level 1 of 1', 'Pass 1', '6 / 18 (27.78%)', '3 ✓ 2 ✗ (60.00%)', 'Segment 2 of 4', 'Pass 1', '1 / 5 (0.00%)', '0 ✓ 0 ✗']);
 	// On a phone the bar is one line, for the quiz being played (PLAN.md § Desktop layout): in a
-	// segment, the segment's figures, the share correct whole, and its name only for a screen reader. Nothing runs off the bar, and a tap
+	// segment, the segment's figures, and its name only for a screen reader. Nothing runs off the bar, and a tap
 	// opens the quiz status sheet: the level's figures in full, then the segment's. The resize swaps
 	// the desktop layout for the phone's, which renders the bar again, so each check is retried.
 	const line = page.locator('[data-played-row]');
@@ -159,4 +159,21 @@ test('segments and progression', async ({ page }) => {
 	expect(await playLevel(page, (i) => i < 2)).toMatch(
 		/^Level 2: [\d.]+%, and 80% is needed to clear\. Level 2 is reshuffled and waiting\. Down to Level 3 with 2 missed questions\.$/
 	);
+});
+
+test('the last segment is drilled like the others, and then the pass finishes', async ({ page }) => {
+	await newUser(page, 'lastseg');
+	await page.goto(await apiCascade(page, { name: 'Last segment', filters: lengths(7, 7), segment_size: 10 }));
+	const segment = page.locator('[data-status-rows] [data-status-row="segment"]');
+	await expect(segment).toContainText('Segment 1 of 2', { timeout: 30_000 });
+	expect(await playLevel(page, () => false)).toBe('Segment 1 of 2 done, nothing missed. On to segment 2.');
+	expect(await playLevel(page, (i) => i < 2)).toBe('Segment 2 of 2 done, 2 missed. Now drilling them.');
+	await expect(segment).toContainText('Segment 2 of 2');
+	expect(await playLevel(page, (i) => i === 0)).toBe('Drill: 50%. Now drilling its 1 missed question.');
+	expect(await playLevel(page, () => false)).toBe('Drill done. Level 1: 88%. Reshuffled, and its 2 missed questions are now Level 2.');
+	// The server took all of it: the new level is there on a fresh load.
+	await expect(page.getByText('Synced', { exact: true })).toBeVisible({ timeout: 15_000 });
+	await page.reload();
+	await expect(page.getByText('Level 2 of 2')).toBeVisible({ timeout: 30_000 });
+	await expect(page.getByText('1 / 2')).toBeVisible();
 });

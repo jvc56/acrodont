@@ -84,7 +84,7 @@ when they land. See [Offline and Sync](#offline-and-sync).
 | **Source quiz** | The quiz created from the filter search. It is always the active quiz at Level 1. A finish never clears, replaces or removes it; only trashing the cascade does. |
 | **Level** | A position in the cascade, numbered from 1. Each level has at most one active quiz. The **deepest level** is the only one that can be played. |
 | **Attempt** | One pass through a quiz's questions, identified by its number and the shuffle seed that produced its order. A quiz that is reset or restored starts a new attempt with a new shuffle. |
-| **Segment** (or **run**) | A fixed-size run of questions inside an attempt, the length of one sitting. Finishing a run drills its misses before the attempt goes on. Off by default. |
+| **Segment** (or **run**) | A fixed-size run of questions inside an attempt, the length of one sitting. Finishing a run drills its misses before the attempt goes on, or, after the last run, before it is finished. Off by default. |
 | **Finish** | Move on from the last question of an attempt. Finishing always either sends the quiz to the Trash, sends the user down a level, or resets the quiz in place. |
 | **Clear threshold** | The score (X%) needed to clear a quiz. It is a setting of each cascade, 90% when the cascade is created (or its [preset](#presets)'s), and can be changed in the cascade's Settings in the player, under This Cascade; a change applies to every level, the pass in progress included. |
 | **Quiz options** | Segment size and progression. They are held by the cascade alone, like the clear threshold, and every level reads them; a change applies at once to every level, the pass in progress included. |
@@ -317,24 +317,38 @@ and so on — so the user studies a sitting's worth at a time and drills what th
 missed in it before going on.
 
 Run boundaries are the positions S, 2S, … that fall **strictly inside** the
-quiz. The last run always ends at the last question, where finishing the attempt
-applies the rules above. So a quiz of 250 questions with S = 100 has runs of 100,
+quiz. The last run always ends at the last question: its misses are drilled
+like any other run's, and then the attempt is finished and the rules above
+apply. So a quiz of 250 questions with S = 100 has runs of 100,
 100 and 50, and a quiz of 80 questions with S = 100 behaves exactly as if
 segments were off.
 
-Moving on from the last question of a run that is not the last run:
+Moving on from the last question of a run:
 
 | Result | What happens | Where the user goes next |
 |---|---|---|
-| **Some of the run missed** | A new quiz of that run's missed questions is created at **Level N + 1**, marked `segment_chain`, with Drill progression and no segments. Level N's quiz keeps its attempt, its grades and its counters, with its cursor at the start of the next run. | Down to the new Level N + 1 |
-| **None of the run missed** | Nothing is created, and nothing is finished. | The first question of the next run |
+| **Some of the run missed** | A new quiz of that run's missed questions is created at **Level N + 1**, marked `segment_chain`, with Drill progression and no segments. Level N's quiz keeps its attempt, its grades and its counters, with its cursor at the start of the next run, or at its last question after the last run. | Down to the new Level N + 1 |
+| **None of the run missed** | Nothing is created, and nothing is finished. | The first question of the next run; after the last run, the attempt is finished at once |
+
+- **The last run is drilled before the finish.** Its drill is made by a
+  `finish_segment` whose segment end is the question count, and Level N's quiz
+  waits at its last question with every question graded. When the drill is
+  clear the device finishes the attempt by itself: there is nothing left in it
+  to study. A quiz left waiting there in any other way, because its drill was
+  [deleted](#deleting-a-level) or cleared by a device that does not know of
+  this, shows its last card with its grade, and Next finishes the attempt. The
+  drill's own row says the last run has had it, so it is not made twice. When
+  no boundary has been passed in the attempt (segments turned on, or their size
+  changed, in its last stretch), the last run is the whole attempt and the
+  device finishes it at once: the finish takes the same misses down itself.
 
 - **A segment chain always drills and is never segmented.** However the
   cascade's options are set, the quiz made from a run's misses is marked
   `segment_chain`, and so is every quiz that replaces it: each has Drill
   progression and a segment size of 0, so finishing one always replaces it with
   its own misses, in a single run, until an attempt has no misses at all. Then
-  its level is removed and the user comes back up to the parent quiz's next run.
+  its level is removed and the user comes back up to the parent quiz's next run,
+  or, after the last run, to whatever the parent's finish leads to.
   A run is a sitting to be finished, not a level to come back to, and a chain
   sits one level below the run it serves until it is cleared, however many
   misses the run had. A chain quiz restored from the Trash simply returns to
@@ -346,7 +360,8 @@ Moving on from the last question of a run that is not the last run:
   position of the last boundary it passed in the current attempt, whether or not
   that run descended. The current run is the positions from `run_start` up to,
   but not including, the next boundary, and passing a boundary sets both
-  `run_start` and the cursor to it. `run_start` is 0 in a new attempt.
+  `run_start` and the cursor to it. Passing the last run sets both to the last
+  question, since the cursor is always a card. `run_start` is 0 in a new attempt.
 - **Previous never crosses a run boundary.** Going back stops at `run_start`,
   so on the device a run that has been passed is never re-entered, regraded or
   descended again in the same attempt. Like **Upper levels wait** above, that
@@ -490,7 +505,8 @@ level can be deleted but Level 1, the Source quiz, which never goes to the
 Trash. Deleting the level being studied makes the level above it the deepest,
 where the player goes on. A deleted drill of a segment's misses (a segment
 chain) takes those misses with it: the level above has already moved past that
-segment, and its own grades stand. The Trash lists a deleted level as
+segment, and its own grades stand (after its last segment, it waits at its last
+card for Next to finish it). The Trash lists a deleted level as
 **deleted**, with no score, since it finished no attempt; it holds storage as
 any finished quiz there does, **Restore** brings it back like one, as the new
 deepest level, and it is deleted forever on the same clock. Once it is purged,
@@ -1377,8 +1393,8 @@ as the term of the data model and the API.
     Segment row's, then the sync status's dot and ⌃:
 
     ```
-    37 / 250 · 30 ✓ 7 ✗ 81%
-    4 / 5 · 3 ✓ 1 ✗ 75%
+    37 / 250 · 30 ✓ 7 ✗ 81.08%
+    4 / 5 · 3 ✓ 1 ✗ 75.00%
     Pass 2 · 2 / 3 · 1 ✓ 0 ✗
     ```
 
@@ -1386,9 +1402,9 @@ as the term of the data model and the API.
     gives it, and only a screen reader reads it on the line. The pass is shown
     only from pass 2 on, first, so a drill reads as the segment's second pass; the share
     graded is left out, as the progress line above the bar shows it (the
-    level's, in a segment too); and the share correct is whole, rounded down
-    from the counts, so it never reads as the threshold while it is still
-    below it (79.6% at 80 is a red `79%`). In typed mode the found count, when
+    level's, in a segment too); and the share correct has two decimals, as the
+    sheet and the desktop's bar have it. Where a line is too long for the
+    phone, the pass is cut short, never the figures. In typed mode the found count, when
     shown, takes the score's place. Two rows of figures took two or three
     lines of a phone's height, and the numbers that matter while playing are
     the ones of the quiz being played; the rest are a tap away. A tap on the
@@ -1910,13 +1926,16 @@ happened:
   leads to the completion screen, which offers **Start over** and **Move to
   Trash**.
 
-Moving on from the last card of a **run** that is not the last run does not
-finish anything; it drills that run's misses (see [Segments](#segments)) and
+Moving on from the last card of a **run** does not finish anything while the
+run has misses to drill, or another run follows it; it drills that run's misses (see [Segments](#segments)) and
 says so:
 
 - `Segment 2 of 3 done, 9 missed. Now drilling them.`
 - `Segment 2 of 3 done, nothing missed. On to segment 3.`
 - `Drill done. Back to Level 2, segment 3 of 3.`
+- `Drill done. Level 2: 64%. Replaced with its 18 missed questions.` (after the
+  last segment's drill, which the attempt's finish follows by itself: the
+  finish's own banner, after "Drill done.")
 
 A drill's own passes speak of the drill, never of its level, as the status
 bar does: `Drill: 50%. Now drilling its 3 missed questions.` when some are
@@ -3253,7 +3272,9 @@ next_boundary(cascade, quiz) → Option<position>      // smallest multiple of t
 finish_segment(cascade, quiz, grades, segment_end, shuffle_seed, new_quiz_id) → SegmentOutcome
     Drilled { new_level: NewQuiz }                   // the run's misses, one level down, segment_chain
     Continued                                        // nothing missed in the run
-                                                     // both set cursor and run_start to segment_end
+                                                     // both set cursor and run_start to segment_end,
+                                                     // or to the last question when segment_end is the
+                                                     // question count: finish is still to come
 
 restore_quiz(cascade, quiz, shuffle_seed) → Restored  // pushed as the new deepest level: attempt + 1,
                                                      // cursor, counters and run_start 0, shuffled with seed;
@@ -3458,6 +3479,11 @@ has kept its data, so the app is installable and asks to keep that data:
   (not on a phone, where the header has no room for it) and in the offline status; pressing it opens the
   browser's install dialog. It goes once used or installed (`appinstalled`), and
   is never shown inside the installed app.
+- **The height of a page** is `--app-height` (or `--app-min-height`) from
+  `app.css`, never `vh` or `dvh`: `100dvh` in a browser, `100svh` installed.
+  Android's Chrome adds its address bar's 56 px to `dvh` and `vh` in the
+  installed app, which has none, and the player's status bar lay below the
+  screen.
 - **On an iPhone or iPad**, which never offers to install, a one-time tip under
   the header (`InstallTip`) says "To study with no connection, add Acrodont to
   your Home Screen: tap Share, then Add to Home Screen." Dismiss hides it for
@@ -3830,7 +3856,7 @@ pull brings the server's; version 5 creates `lexicon_packs`.
 | `grade` | quiz, attempt, attempt seed, question `idx`, grade, at (stored as `graded_at`, as `move_cursor`'s `at` is stored as `cursor_moved_at`; there is no separate `graded_at` field) | the quiz is active, its cascade is not trashed, the attempt and its seed match, the question is in the quiz (else `not found`), and the question is ungraded, or its current grade is from this device, or the device had seen the current grade (`seen_seq`, below), or the operation's `at` is later than the stored `graded_at` | Set the grade and the device that set it, and update counters. A device's own grades apply in `device_seq` order whatever their timestamps; `graded_at` only arbitrates between devices that changed the same question without seeing each other's change |
 | `move_cursor` | quiz, attempt, attempt seed, position, at | the quiz is active, its cascade is not trashed, the attempt and its seed match, the position is not below `run_start`, is below `next_boundary(cascade, quiz)` when the quiz has one and below the question count otherwise, and the cursor is unset, or was last set by this device, or had been seen by the device (`seen_seq`), or the new `at` is later | Set the cursor, `cursor_moved_at` and the device that moved it. The outbox keeps only the latest pending cursor per quiz, re-appended with a fresh `device_seq` (see [The sync cycle](#the-sync-cycle)). A rejected cursor move (`bad_cursor`) is logged but never counted in a notice; it is not the user's work |
 | `finish` | quiz, attempt, attempt seed, shuffle seed, new quiz id | the quiz is active, its cascade is not trashed, it is at the deepest level, the attempt and its seed match, every question is graded, `new_quiz_id` is not already a quiz (`invalid`), and the account is not past five times its [storage limit](#storage-limit) (`storage_limit`, checked last) | Apply [Cascade Rules](#cascade-rules) using the server's grades and the cascade's progression (Drill for a segment-chain quiz); any new quiz uses the device's id; record the attempt. A reset or new quiz starts at cursor 0, stamped with the operation's `at` and device. The attempt row and any new level are added to the cascade's and the account's [storage](#storage-limit), past the limit or not: studying never fails for storage, up to five times the limit. The result carries the outcome the server reached and the new quiz's question count and `questions_hash`, so the device can see when the server's grades led somewhere else (see [Conflicts](#conflicts)) |
-| `finish_segment` | quiz, attempt, attempt seed, segment end, shuffle seed, new quiz id | the quiz is active, its cascade is not trashed, it is at the deepest level, the attempt and its seed match, its [effective segment size](#quiz-options) is greater than 0, the segment end is a multiple of it strictly between 0 and the question count and greater than the cursor, every question before the segment end is graded, no quiz already exists for this quiz, attempt and segment end, `new_quiz_id` is not already a quiz (`invalid`), and, when the run has a miss and so would make a drill quiz, the account is not past five times its [storage limit](#storage-limit) (`storage_limit`) | Create the drill quiz one level down from the misses in positions `run_start` … segment end − 1 (nothing if there are none), and set the cursor and `run_start` to the segment end, stamping `cursor_moved_at` and `cursor_device_id` from the operation; a drill quiz's level is added to the [storage](#storage-limit) as a finish's is. See [Segments](#segments) |
+| `finish_segment` | quiz, attempt, attempt seed, segment end, shuffle seed, new quiz id | the quiz is active, its cascade is not trashed, it is at the deepest level, the attempt and its seed match, its [effective segment size](#quiz-options) is greater than 0, the segment end is a multiple of it strictly between 0 and the question count, or the question count itself (the last run), and greater than the cursor, every question before the segment end is graded, no quiz already exists for this quiz, attempt and segment end, `new_quiz_id` is not already a quiz (`invalid`), and, when the run has a miss and so would make a drill quiz, the account is not past five times its [storage limit](#storage-limit) (`storage_limit`) | Create the drill quiz one level down from the misses in positions `run_start` … segment end − 1 (nothing if there are none), and set the cursor and `run_start` to the segment end (the last question, when the segment end is the question count: the attempt is still to be finished), stamping `cursor_moved_at` and `cursor_device_id` from the operation; a drill quiz's level is added to the [storage](#storage-limit) as a finish's is. See [Segments](#segments) |
 | `set_cascade_options` | cascade, the changed [rules](#settings) (any of `segment_size`, `progression`, `clear_threshold`), at | the cascade exists, is neither trashed nor purged, every carried value is in range (segment size 0 or 5 … `MAX_QUIZ_QUESTIONS`, progression one of the two, clear threshold 1–100; otherwise `invalid`, so an out-of-range value is a rejection and never a constraint violation recorded as `error`), and either its options were last changed by this device (`options_device_id`), or the device had seen its current options (`seen_seq` against `options_seq`), or `at` is later than its `options_changed_at`; otherwise rejected as `stale` | Set the carried fields, `options_changed_at` and `options_device_id`, as one unit. The two quiz options and the clear threshold apply at once, to every level of the cascade, the one being studied included (a size change moves the next run boundary and keeps `run_start`; see [Segments](#segments)) |
 | `set_cascade_settings` | cascade, `settings` (setting name to a value, or null for the default: changes made for this cascade on all devices; see [Where a setting applies](#where-a-setting-applies)), at | the cascade exists (`not_found`) and is not trashed (`trashed`); `settings` names at least one setting, every name lower-case letters and underscores, at most 40, no NUL in any value, answer mode `flashcard` or `typed`, `show_definitions`, `show_hooks`, `reveal_correct`, `show_found_count`, `require_alphabetical`, `show_probability` and `definition_column` flags, leave value decimals 0–3, and the settings the cascade then holds at most 64 and 16 KB; otherwise `invalid`. It is not subject to the options' `stale` rule | Merge each carried setting into the cascade's `settings` as `{ value, at }`, `at` clamped like every device time: per setting, the change with the later `at` is kept (the new one when they are equal), so an older operation is applied but loses the settings changed since. Stamps the cascade's `updated_seq`, so the other devices pull it. The settings apply at once, to what the player shows |
 | `restore_quiz` | quiz, shuffle seed | the quiz is cleared and not purged | Push it back as the new deepest level with a new attempt shuffled by the seed, cursor 0 stamped from the operation; bring back its cascade if it was trashed, and only then set `cleared_at` to now on its other cleared quizzes |
@@ -3851,7 +3877,8 @@ card at position `p` saves its grade and emits `move_cursor` to `p + 1`, and
 Previous emits `move_cursor` to `p − 1`, never below `run_start`. From the last
 card of a run that is not the last run the device emits the card's `grade` and
 then only `finish_segment`, and from the last card of the attempt the card's
-`grade` and then only `finish`, with no cursor move; those two are the only
+`grade` and then only `finish`, or, when it ends a last run with misses still to
+[drill](#segments), `finish_segment`, with no cursor move; those two are the only
 operations that move the cursor onto or past a run boundary, and neither leaves
 it at the question count. So the cursor is always below the question count, a
 device that follows this never has a cursor move rejected, and the rail's
@@ -5630,14 +5657,15 @@ Notes on the schema:
     how many cascades or saved searches it holds)
   - every input action has at least one binding
   - a segment quiz's `origin_segment_end` is a multiple of the parent's segment
-    size at the time, is less than the parent's `question_count`, and its
+    size at the time and less than the parent's `question_count`, or is that
+    count (the last run's), and its
     questions are exactly the questions its parent had graded missed in
     positions from the parent's `run_start` at the time up to, but not
     including, that boundary
   - `segment_chain` is set on every quiz with origin `segment`, on every
     replacement of a `segment_chain` quiz, and on nothing else
   - a quiz waiting because of a segment descent has its cursor and `run_start`
-    at that boundary
+    at that boundary, or at its last question after the last run
   - `peak_depth` is the greatest `depth` the cascade has had since its last
     `completed_at`, and `attempts_since_completion` the number of attempts
     finished since then, on any level, **whether or not the quizzes that held
@@ -6384,7 +6412,15 @@ Modules:
   given up at a logout, when the account is signed out in another tab, and
   when another tab activates a newer build, whether or not that build takes
   the database); the other tabs read the shared stores and
-  show the leader's status. Where Web Locks is missing, every tab syncs and
+  show the leader's status. **A frozen tab does not keep the lead**: Android's
+  Chrome freezes a tab about a minute after it leaves the screen, and a frozen
+  tab keeps its locks, so a tab gives the lock (or its place in the queue) up at
+  `freeze` and asks for it again at `resume`; and a tab in view that waits asks
+  the leader every `LEADER_CHECK_MS` (3 seconds, on a `BroadcastChannel`)
+  whether it is there, and takes the lock (`steal`) after two questions with no
+  answer, for a tab stopped with no `freeze` event. The leader answers from a
+  timer, which a frozen tab does not run, though it is still handed messages. The tab it was taken from
+  stops leading and waits its turn. Where Web Locks is missing, every tab syncs and
   idempotency keeps that correct, at the cost of duplicate rebase work.
 - **`lib/sync/`**: the sync engine (triggers, push, paged pull, rebase, backoff,
   `401` handling) and the download manager (its own `429` and `Retry-After`
@@ -8459,7 +8495,9 @@ through the ordinary endpoints, so there is still no test-only path.
   replacement made under Drill included: the replacement clears back to
   Level 1, Level 1 descends with 3 misses, and Level 2, finished below the
   threshold, descends to Level 3 ("Down to Level 3 with 2 missed
-  questions.").
+  questions."). In a second cascade, miss two in the last segment: they are
+  drilled until nothing is missed, and only then does the pass finish, by
+  itself, its misses becoming Level 2, on the server too.
   Throughout, the status bar's two rows read as [Desktop layout](#desktop-layout)
   says: the Segment row under the Level row with its own figures, a drill
   shown as the segment's second pass with the Level row still on the level

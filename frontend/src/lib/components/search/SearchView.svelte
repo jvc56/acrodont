@@ -541,7 +541,7 @@
 </section>
 
 <Sheet.Root bind:open={filtersOpen}>
-	<Sheet.Content side="bottom" class="mx-auto max-h-[85dvh] max-w-2xl gap-3 rounded-t-2xl p-4 sm:border-x" data-search-sheet>
+	<Sheet.Content side="bottom" class="mx-auto max-h-[calc(var(--app-height)*0.85)] max-w-2xl gap-3 rounded-t-2xl p-4 sm:border-x" data-search-sheet>
 		<Sheet.Header class="min-h-8 flex-row items-center gap-3 p-0 pr-10">
 			<Sheet.Title>Filters</Sheet.Title>
 			{#if filterCount}

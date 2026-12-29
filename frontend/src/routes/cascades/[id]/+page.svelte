@@ -144,11 +144,6 @@
 	/** A percentage to two decimal places, rounded. */
 	const pct = (p: number) => `${p.toFixed(2)}%`;
 	/**
-	 * The phone bar's share correct: whole, rounded down, from the counts, so it agrees with
-	 * the colour: 79.6% at a threshold of 80 reads 79%, never a red 80%.
-	 */
-	const wholePct = (correct: number, missed: number) => `${Math.floor((correct * 100) / (correct + missed))}%`;
-	/**
 	 * A phone's status bar (below Tailwind's sm breakpoint): one line, for the quiz being
 	 * played, which opens the quiz status sheet (PLAN.md § Desktop layout).
 	 */
@@ -1382,21 +1377,21 @@
 				data-played-row
 			>
 				{#if !dsp.status_bar_hidden && v?.quiz && v.cascade && levelQuiz}
-					<span class="flex min-w-0 flex-1 items-center gap-x-1.5 overflow-hidden whitespace-nowrap">
+					<span class="flex min-w-0 flex-1 items-center gap-x-1.5 overflow-hidden whitespace-nowrap [&>*]:shrink-0">
 						{#if segment}
 							<span class="sr-only">Segment {segment.segment} of {segment.total},</span>
-							{#if segment.pass > 1}<span class="text-muted-foreground">Pass {segment.pass}</span>
+							{#if segment.pass > 1}<span class="min-w-0 shrink! truncate text-muted-foreground">Pass {segment.pass}</span>
 								<span class="text-muted-foreground" aria-hidden="true">·</span>{/if}
 							<span data-played-position>{segment.position} / {segment.length}</span>
 							<span class="text-muted-foreground" aria-hidden="true">·</span>
 							{#if foundCount}<span>{foundCount}</span>
 							{:else}
 								<span>{segment.correct} ✓ {segment.missed} ✗</span>
-								{#if segmentCorrectPct !== null}<span class="text-muted-foreground">{wholePct(segment.correct, segment.missed)}</span>{/if}
+								{#if segmentCorrectPct !== null}<span class="text-muted-foreground">{pct(segmentCorrectPct)}</span>{/if}
 							{/if}
 						{:else}
 							<span class="sr-only">Level {levelQuiz.level} of {v.cascade.depth},</span>
-							{#if levelQuiz.attempt > 1}<span class="text-muted-foreground">Pass {levelQuiz.attempt}</span>
+							{#if levelQuiz.attempt > 1}<span class="min-w-0 shrink! truncate text-muted-foreground">Pass {levelQuiz.attempt}</span>
 								<span class="text-muted-foreground" aria-hidden="true">·</span>{/if}
 							<span data-played-position>{levelPos + 1} / {levelQuiz.question_count}</span>
 							<span class="text-muted-foreground" aria-hidden="true">·</span>
@@ -1404,7 +1399,7 @@
 							{:else}
 								<span>{levelQuiz.correct_count} ✓ {levelQuiz.missed_count} ✗</span>
 								{#if correctPct !== null}<span class:text-green-600={onTrack} class:text-red-600={onTrack === false} data-on-track={onTrack}
-										>{wholePct(levelQuiz.correct_count, levelQuiz.missed_count)}</span
+										>{pct(correctPct)}</span
 									>{/if}
 							{/if}
 						{/if}
@@ -1439,7 +1434,7 @@
 		     count, the sync status, whether the bar shows its figures, and the way to the level list. -->
 		<div class="fixed inset-0 z-40 flex items-end bg-black/40" role="presentation" onclick={() => (statusOpen = false)}>
 			<div
-				class="max-h-[85dvh] w-full space-y-4 overflow-y-auto rounded-t-xl border-t bg-background px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] text-sm shadow-lg"
+				class="max-h-[calc(var(--app-height)*0.85)] w-full space-y-4 overflow-y-auto rounded-t-xl border-t bg-background px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] text-sm shadow-lg"
 				role="dialog"
 				aria-modal="true"
 				aria-labelledby="quiz-status-title"
@@ -1517,7 +1512,7 @@
 {/snippet}
 
 {#if desktop}
-	<div class="flex h-screen" inert={searchOpen}>
+	<div class="flex h-(--app-height)" inert={searchOpen}>
 		{#if menuOpen}
 			<nav class="flex w-48 shrink-0 flex-col gap-1 border-r p-4 text-sm" aria-label="Player menu">{@render menuItems()}</nav>
 		{/if}
@@ -1559,7 +1554,7 @@
 	     area, with its label at the bottom; or the question, then three rows of buttons
 	     under it, Previous, Toggle and Show / Next, the last nearest the thumb. ☰ opens
 	     the menu, Settings with it. -->
-	<div class="flex h-dvh flex-col" inert={searchOpen}>
+	<div class="flex h-(--app-height) flex-col" inert={searchOpen}>
 		{#if v?.status === 'ready'}
 			{#if dsp.mobile_buttons === 'rows'}
 				<div class="relative flex min-h-0 flex-1 select-none" class:flex-col={!landscape} style="touch-action: manipulation">

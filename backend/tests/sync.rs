@@ -513,11 +513,11 @@ async fn finish_segment_rules_and_races(pool: sqlx::PgPool) {
         d.op("finish_segment", json!({ "quiz_id": s.source_id, "attempt": 1, "attempt_seed": q.seed, "segment_end": end,
                                         "shuffle_seed": "99", "new_quiz_id": new }))
     };
-    // Ungraded before the end, not a multiple, at the count.
-    let ops = vec![fs(&mut a, 5, Uuid::new_v4()), fs(&mut a, 7, Uuid::new_v4()), fs(&mut a, 20, Uuid::new_v4())];
+    // Ungraded before the end, not a multiple, past the count; at the count is the last run's end.
+    let ops = [5, 7, 25, 20].map(|end| fs(&mut a, end, Uuid::new_v4())).to_vec();
     let r = a.sync(ops).await;
     let reasons: Vec<Value> = r.json()["results"].as_array().unwrap().iter().map(|x| x["reason"].clone()).collect();
-    assert_eq!(reasons, [json!("ungraded"), json!("bad_segment"), json!("bad_segment")]);
+    assert_eq!(reasons, [json!("ungraded"), json!("bad_segment"), json!("bad_segment"), json!("ungraded")]);
     // Both devices grade the run with a miss and race on the boundary.
     let ga = grades(&app, &mut a, s.source_id, 0, "CCCCM").await;
     a.sync(ga).await;

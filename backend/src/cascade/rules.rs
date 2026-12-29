@@ -286,14 +286,22 @@ pub fn check_move_cursor(c: &CascadeState, q: &QuizState, position: u32) -> Resu
     Ok(())
 }
 
-/// The segment end's own validity: a segment size, a multiple of it, strictly
-/// inside the quiz. The duplicate and cursor checks come after (see `finish_segment`).
+/// The segment end's own validity: a segmented quiz, and a multiple of its
+/// size inside it or, for the last run, its question count. The duplicate and
+/// cursor checks come after (see `finish_segment`).
 pub fn check_segment_end(c: &CascadeState, q: &QuizState, end: u32) -> Result<(), Reason> {
-    let s = c.opts.segment_size;
-    if q.segment_chain || s == 0 || !end.is_multiple_of(s) || end == 0 || end >= q.question_count {
+    let s = effective_segment_size(c, q);
+    if s == 0 || end == 0 || end > q.question_count || (end < q.question_count && !end.is_multiple_of(s)) {
         return Err(Reason::BadSegment);
     }
     Ok(())
+}
+
+/// Where a finished run leaves the cursor and `run_start`: the next run's first
+/// card, or after the last run the attempt's last card, since the cursor is
+/// always a card. Only the finish is left to make there.
+pub fn after_segment(q: &QuizState, end: u32) -> u32 {
+    end.min(q.question_count - 1)
 }
 
 /// A run that has been passed cannot be finished again.
@@ -386,9 +394,10 @@ pub fn finish(c: &mut CascadeState, q: &QuizState, correct: u32, misses: Vec<u32
     FinishResult::Finished { cleared: passed, replacement: Some(n) }
 }
 
-/// Moving on from the last question of a run that is not the last run.
+/// Moving on from the last question of a run. After the last run (`end` is the
+/// question count) the attempt itself is still to be finished, with `finish`.
 /// `run_misses` are the questions missed in positions `run_start` … `end − 1`,
-/// ascending. The caller sets the cursor and `run_start` to `end`.
+/// ascending. The caller sets the cursor and `run_start` to `after_segment`.
 pub fn finish_segment(c: &mut CascadeState, q: &QuizState, run_misses: Vec<u32>, end: u32, seed: u64) -> SegmentResult {
     if run_misses.is_empty() {
         return SegmentResult::Continued;

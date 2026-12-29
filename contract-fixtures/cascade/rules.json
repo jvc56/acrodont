@@ -18469,6 +18469,5932 @@
    ]
   },
   {
+   "name": "the last run's misses are drilled before the finish",
+   "covers": [
+    "PLAN.md § Segments",
+    "the last run"
+   ],
+   "setup": {
+    "question_count": 12,
+    "clear_threshold": 80,
+    "segment_size": 5,
+    "progression": "ladder",
+    "source_quiz_id": "00000000-0000-4000-8000-000000000002",
+    "source_seed": "12725948651811269198"
+   },
+   "steps": [
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 6,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 1
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 10,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 2
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 7,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 3
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 4,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 4
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 3,
+      "grade": "missed"
+     },
+     "result": {
+      "status": "applied"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 1,
+       "attempts_since_completion": 0,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 4,
+        "missed": 1,
+        "cursor": 4,
+        "run_start": 0,
+        "next_boundary": 5,
+        "run_indicator": "run 1 of 3 · 5 of 5"
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish_segment",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "segment_end": 5,
+      "shuffle_seed": "6533802012377611498",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000003"
+     },
+     "result": {
+      "status": "applied",
+      "outcome": "drilled",
+      "new_quiz_question_count": 1,
+      "new_quiz_questions_hash": "17086694953553481862"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 2,
+       "attempts_since_completion": 0,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 4,
+        "missed": 1,
+        "cursor": 5,
+        "run_start": 5,
+        "next_boundary": 10,
+        "run_indicator": "run 2 of 3 · 1 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "active",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "question_idx": 3,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 2,
+       "attempts_since_completion": 0,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 4,
+        "missed": 1,
+        "cursor": 5,
+        "run_start": 5,
+        "next_boundary": 10,
+        "run_indicator": "run 2 of 3 · 1 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "active",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "shuffle_seed": "11367048128334016189",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000004"
+     },
+     "result": {
+      "status": "applied",
+      "outcome": "cleared",
+      "attempt": {
+       "quiz": "00000000-0000-4000-8000-000000000003",
+       "attempt": 1,
+       "correct": 1,
+       "missed": 0,
+       "outcome": "cleared",
+       "shuffle_seed": "6533802012377611498"
+      }
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 2,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 4,
+        "missed": 1,
+        "cursor": 5,
+        "run_start": 5,
+        "next_boundary": 10,
+        "run_indicator": "run 2 of 3 · 1 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 1,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 6
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 9,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 7
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 5,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 8
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 8,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 9
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 2,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 2,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 9,
+        "missed": 1,
+        "cursor": 9,
+        "run_start": 5,
+        "next_boundary": 10,
+        "run_indicator": "run 2 of 3 · 5 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish_segment",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "segment_end": 10,
+      "shuffle_seed": "1700816496466903859",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000005"
+     },
+     "result": {
+      "status": "applied",
+      "outcome": "continued"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 2,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 9,
+        "missed": 1,
+        "cursor": 10,
+        "run_start": 10,
+        "next_boundary": null,
+        "run_indicator": "run 3 of 3 · 1 of 2"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 0,
+      "grade": "missed"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 11
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 11,
+      "grade": "missed"
+     },
+     "result": {
+      "status": "applied"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 2,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 9,
+        "missed": 3,
+        "cursor": 11,
+        "run_start": 10,
+        "next_boundary": null,
+        "run_indicator": "run 3 of 3 · 2 of 2"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish_segment",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "segment_end": 12,
+      "shuffle_seed": "1364814141912166748",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000006"
+     },
+     "result": {
+      "status": "applied",
+      "outcome": "drilled",
+      "new_quiz_question_count": 2,
+      "new_quiz_questions_hash": "5230935902913419998"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 2,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 9,
+        "missed": 3,
+        "cursor": 11,
+        "run_start": 11,
+        "next_boundary": null,
+        "run_indicator": "run 3 of 3 · 1 of 1"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "active",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish_segment",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "segment_end": 12,
+      "shuffle_seed": "10589356453150914433",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000007"
+     },
+     "result": {
+      "status": "rejected",
+      "reason": "duplicate_segment"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 2,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 9,
+        "missed": 3,
+        "cursor": 11,
+        "run_start": 11,
+        "next_boundary": null,
+        "run_indicator": "run 3 of 3 · 1 of 1"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "active",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "shuffle_seed": "15447835092050391833",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000008"
+     },
+     "result": {
+      "status": "rejected",
+      "reason": "not_deepest"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 2,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 9,
+        "missed": 3,
+        "cursor": 11,
+        "run_start": 11,
+        "next_boundary": null,
+        "run_indicator": "run 3 of 3 · 1 of 1"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "active",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000006",
+      "attempt": 1,
+      "attempt_seed": "1364814141912166748",
+      "question_idx": 11,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000006",
+      "attempt": 1,
+      "attempt_seed": "1364814141912166748",
+      "position": 1
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000006",
+      "attempt": 1,
+      "attempt_seed": "1364814141912166748",
+      "question_idx": 0,
+      "grade": "missed"
+     },
+     "result": {
+      "status": "applied"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 2,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 9,
+        "missed": 3,
+        "cursor": 11,
+        "run_start": 11,
+        "next_boundary": null,
+        "run_indicator": "run 3 of 3 · 1 of 1"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "active",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 1,
+        "missed": 1,
+        "cursor": 1,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish",
+      "quiz": "00000000-0000-4000-8000-000000000006",
+      "attempt": 1,
+      "attempt_seed": "1364814141912166748",
+      "shuffle_seed": "18417612120756107393",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000009"
+     },
+     "result": {
+      "status": "applied",
+      "outcome": "replaced",
+      "attempt": {
+       "quiz": "00000000-0000-4000-8000-000000000006",
+       "attempt": 1,
+       "correct": 1,
+       "missed": 1,
+       "outcome": "replaced",
+       "shuffle_seed": "1364814141912166748"
+      },
+      "new_quiz_question_count": 1,
+      "new_quiz_questions_hash": "5558979605539197941"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 2,
+       "attempts_since_completion": 2,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 9,
+        "missed": 3,
+        "cursor": 11,
+        "run_start": 11,
+        "next_boundary": null,
+        "run_indicator": "run 3 of 3 · 1 of 1"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 1,
+        "missed": 1,
+        "cursor": 1,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "level": 2,
+        "status": "active",
+        "origin": "drill_replacement",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000006",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "18417612120756107393",
+        "question_count": 1,
+        "questions_hash": "5558979605539197941",
+        "questions": [
+         0
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000009",
+      "attempt": 1,
+      "attempt_seed": "18417612120756107393",
+      "question_idx": 0,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 2,
+       "attempts_since_completion": 2,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 9,
+        "missed": 3,
+        "cursor": 11,
+        "run_start": 11,
+        "next_boundary": null,
+        "run_indicator": "run 3 of 3 · 1 of 1"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 1,
+        "missed": 1,
+        "cursor": 1,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "level": 2,
+        "status": "active",
+        "origin": "drill_replacement",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000006",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "18417612120756107393",
+        "question_count": 1,
+        "questions_hash": "5558979605539197941",
+        "questions": [
+         0
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish",
+      "quiz": "00000000-0000-4000-8000-000000000009",
+      "attempt": 1,
+      "attempt_seed": "18417612120756107393",
+      "shuffle_seed": "9079167782073061496",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000010"
+     },
+     "result": {
+      "status": "applied",
+      "outcome": "cleared",
+      "attempt": {
+       "quiz": "00000000-0000-4000-8000-000000000009",
+       "attempt": 1,
+       "correct": 1,
+       "missed": 0,
+       "outcome": "cleared",
+       "shuffle_seed": "18417612120756107393"
+      }
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 2,
+       "attempts_since_completion": 3,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 9,
+        "missed": 3,
+        "cursor": 11,
+        "run_start": 11,
+        "next_boundary": null,
+        "run_indicator": "run 3 of 3 · 1 of 1"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 1,
+        "missed": 1,
+        "cursor": 1,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "level": 2,
+        "status": "cleared",
+        "origin": "drill_replacement",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000006",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "18417612120756107393",
+        "question_count": 1,
+        "questions_hash": "5558979605539197941",
+        "questions": [
+         0
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish_segment",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "segment_end": 12,
+      "shuffle_seed": "1949352191471207492",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000011"
+     },
+     "result": {
+      "status": "rejected",
+      "reason": "duplicate_segment"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 2,
+       "attempts_since_completion": 3,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 9,
+        "missed": 3,
+        "cursor": 11,
+        "run_start": 11,
+        "next_boundary": null,
+        "run_indicator": "run 3 of 3 · 1 of 1"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 1,
+        "missed": 1,
+        "cursor": 1,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "level": 2,
+        "status": "cleared",
+        "origin": "drill_replacement",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000006",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "18417612120756107393",
+        "question_count": 1,
+        "questions_hash": "5558979605539197941",
+        "questions": [
+         0
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "shuffle_seed": "6907034817749496069",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000012"
+     },
+     "result": {
+      "status": "applied",
+      "outcome": "descended",
+      "attempt": {
+       "quiz": "00000000-0000-4000-8000-000000000002",
+       "attempt": 1,
+       "correct": 9,
+       "missed": 3,
+       "outcome": "descended",
+       "shuffle_seed": "12725948651811269198"
+      },
+      "new_quiz_question_count": 3,
+      "new_quiz_questions_hash": "15221370820853487277"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 2,
+       "attempts_since_completion": 4,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "13974051903491591440",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": 5,
+        "run_indicator": "run 1 of 3 · 1 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 1,
+        "missed": 1,
+        "cursor": 1,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "level": 2,
+        "status": "cleared",
+        "origin": "drill_replacement",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000006",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "18417612120756107393",
+        "question_count": 1,
+        "questions_hash": "5558979605539197941",
+        "questions": [
+         0
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "level": 2,
+        "status": "active",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6907034817749496069",
+        "question_count": 3,
+        "questions_hash": "15221370820853487277",
+        "questions": [
+         0,
+         3,
+         11
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000012",
+      "attempt": 1,
+      "attempt_seed": "6907034817749496069",
+      "question_idx": 3,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000012",
+      "attempt": 1,
+      "attempt_seed": "6907034817749496069",
+      "position": 1
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000012",
+      "attempt": 1,
+      "attempt_seed": "6907034817749496069",
+      "question_idx": 0,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000012",
+      "attempt": 1,
+      "attempt_seed": "6907034817749496069",
+      "position": 2
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000012",
+      "attempt": 1,
+      "attempt_seed": "6907034817749496069",
+      "question_idx": 11,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 2,
+       "attempts_since_completion": 4,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "13974051903491591440",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": 5,
+        "run_indicator": "run 1 of 3 · 1 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 1,
+        "missed": 1,
+        "cursor": 1,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "level": 2,
+        "status": "cleared",
+        "origin": "drill_replacement",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000006",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "18417612120756107393",
+        "question_count": 1,
+        "questions_hash": "5558979605539197941",
+        "questions": [
+         0
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "level": 2,
+        "status": "active",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6907034817749496069",
+        "question_count": 3,
+        "questions_hash": "15221370820853487277",
+        "questions": [
+         0,
+         3,
+         11
+        ],
+        "correct": 3,
+        "missed": 0,
+        "cursor": 2,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish",
+      "quiz": "00000000-0000-4000-8000-000000000012",
+      "attempt": 1,
+      "attempt_seed": "6907034817749496069",
+      "shuffle_seed": "1601392492191049433",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000013"
+     },
+     "result": {
+      "status": "applied",
+      "outcome": "cleared",
+      "attempt": {
+       "quiz": "00000000-0000-4000-8000-000000000012",
+       "attempt": 1,
+       "correct": 3,
+       "missed": 0,
+       "outcome": "cleared",
+       "shuffle_seed": "6907034817749496069"
+      }
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 2,
+       "attempts_since_completion": 5,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "13974051903491591440",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": 5,
+        "run_indicator": "run 1 of 3 · 1 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 1,
+        "missed": 1,
+        "cursor": 1,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "level": 2,
+        "status": "cleared",
+        "origin": "drill_replacement",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000006",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "18417612120756107393",
+        "question_count": 1,
+        "questions_hash": "5558979605539197941",
+        "questions": [
+         0
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "level": 2,
+        "status": "cleared",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6907034817749496069",
+        "question_count": 3,
+        "questions_hash": "15221370820853487277",
+        "questions": [
+         0,
+         3,
+         11
+        ],
+        "correct": 3,
+        "missed": 0,
+        "cursor": 2,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "question_idx": 9,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "position": 1
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "question_idx": 2,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "position": 2
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "question_idx": 10,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "position": 3
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "question_idx": 11,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "position": 4
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "question_idx": 7,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 2,
+       "attempts_since_completion": 5,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "13974051903491591440",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 5,
+        "missed": 0,
+        "cursor": 4,
+        "run_start": 0,
+        "next_boundary": 5,
+        "run_indicator": "run 1 of 3 · 5 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 1,
+        "missed": 1,
+        "cursor": 1,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "level": 2,
+        "status": "cleared",
+        "origin": "drill_replacement",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000006",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "18417612120756107393",
+        "question_count": 1,
+        "questions_hash": "5558979605539197941",
+        "questions": [
+         0
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "level": 2,
+        "status": "cleared",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6907034817749496069",
+        "question_count": 3,
+        "questions_hash": "15221370820853487277",
+        "questions": [
+         0,
+         3,
+         11
+        ],
+        "correct": 3,
+        "missed": 0,
+        "cursor": 2,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish_segment",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "segment_end": 5,
+      "shuffle_seed": "8562580456005551579",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000014"
+     },
+     "result": {
+      "status": "applied",
+      "outcome": "continued"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 2,
+       "attempts_since_completion": 5,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "13974051903491591440",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 5,
+        "missed": 0,
+        "cursor": 5,
+        "run_start": 5,
+        "next_boundary": 10,
+        "run_indicator": "run 2 of 3 · 1 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 1,
+        "missed": 1,
+        "cursor": 1,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "level": 2,
+        "status": "cleared",
+        "origin": "drill_replacement",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000006",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "18417612120756107393",
+        "question_count": 1,
+        "questions_hash": "5558979605539197941",
+        "questions": [
+         0
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "level": 2,
+        "status": "cleared",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6907034817749496069",
+        "question_count": 3,
+        "questions_hash": "15221370820853487277",
+        "questions": [
+         0,
+         3,
+         11
+        ],
+        "correct": 3,
+        "missed": 0,
+        "cursor": 2,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "question_idx": 1,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "position": 6
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "question_idx": 5,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "position": 7
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "question_idx": 8,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "position": 8
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "question_idx": 4,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "position": 9
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "question_idx": 3,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 2,
+       "attempts_since_completion": 5,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "13974051903491591440",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 10,
+        "missed": 0,
+        "cursor": 9,
+        "run_start": 5,
+        "next_boundary": 10,
+        "run_indicator": "run 2 of 3 · 5 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 1,
+        "missed": 1,
+        "cursor": 1,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "level": 2,
+        "status": "cleared",
+        "origin": "drill_replacement",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000006",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "18417612120756107393",
+        "question_count": 1,
+        "questions_hash": "5558979605539197941",
+        "questions": [
+         0
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "level": 2,
+        "status": "cleared",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6907034817749496069",
+        "question_count": 3,
+        "questions_hash": "15221370820853487277",
+        "questions": [
+         0,
+         3,
+         11
+        ],
+        "correct": 3,
+        "missed": 0,
+        "cursor": 2,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish_segment",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "segment_end": 10,
+      "shuffle_seed": "13349905268229240895",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000015"
+     },
+     "result": {
+      "status": "applied",
+      "outcome": "continued"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 2,
+       "attempts_since_completion": 5,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "13974051903491591440",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 10,
+        "missed": 0,
+        "cursor": 10,
+        "run_start": 10,
+        "next_boundary": null,
+        "run_indicator": "run 3 of 3 · 1 of 2"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 1,
+        "missed": 1,
+        "cursor": 1,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "level": 2,
+        "status": "cleared",
+        "origin": "drill_replacement",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000006",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "18417612120756107393",
+        "question_count": 1,
+        "questions_hash": "5558979605539197941",
+        "questions": [
+         0
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "level": 2,
+        "status": "cleared",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6907034817749496069",
+        "question_count": 3,
+        "questions_hash": "15221370820853487277",
+        "questions": [
+         0,
+         3,
+         11
+        ],
+        "correct": 3,
+        "missed": 0,
+        "cursor": 2,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "question_idx": 0,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "position": 11
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "question_idx": 6,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 2,
+       "attempts_since_completion": 5,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "13974051903491591440",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 12,
+        "missed": 0,
+        "cursor": 11,
+        "run_start": 10,
+        "next_boundary": null,
+        "run_indicator": "run 3 of 3 · 2 of 2"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 1,
+        "missed": 1,
+        "cursor": 1,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "level": 2,
+        "status": "cleared",
+        "origin": "drill_replacement",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000006",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "18417612120756107393",
+        "question_count": 1,
+        "questions_hash": "5558979605539197941",
+        "questions": [
+         0
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "level": 2,
+        "status": "cleared",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6907034817749496069",
+        "question_count": 3,
+        "questions_hash": "15221370820853487277",
+        "questions": [
+         0,
+         3,
+         11
+        ],
+        "correct": 3,
+        "missed": 0,
+        "cursor": 2,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish_segment",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "segment_end": 12,
+      "shuffle_seed": "1200606846042593871",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000016"
+     },
+     "result": {
+      "status": "applied",
+      "outcome": "continued"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 2,
+       "attempts_since_completion": 5,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "13974051903491591440",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 12,
+        "missed": 0,
+        "cursor": 11,
+        "run_start": 11,
+        "next_boundary": null,
+        "run_indicator": "run 3 of 3 · 1 of 1"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 1,
+        "missed": 1,
+        "cursor": 1,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "level": 2,
+        "status": "cleared",
+        "origin": "drill_replacement",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000006",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "18417612120756107393",
+        "question_count": 1,
+        "questions_hash": "5558979605539197941",
+        "questions": [
+         0
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "level": 2,
+        "status": "cleared",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6907034817749496069",
+        "question_count": 3,
+        "questions_hash": "15221370820853487277",
+        "questions": [
+         0,
+         3,
+         11
+        ],
+        "correct": 3,
+        "missed": 0,
+        "cursor": 2,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 2,
+      "attempt_seed": "13974051903491591440",
+      "shuffle_seed": "8182547075113078111",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000017"
+     },
+     "result": {
+      "status": "applied",
+      "completion": {
+       "levels": 2,
+       "attempts": 6
+      },
+      "outcome": "completed",
+      "attempt": {
+       "quiz": "00000000-0000-4000-8000-000000000002",
+       "attempt": 2,
+       "correct": 12,
+       "missed": 0,
+       "outcome": "completed",
+       "shuffle_seed": "13974051903491591440"
+      },
+      "new_quiz_question_count": 12,
+      "new_quiz_questions_hash": "16524983046788647013"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 1,
+       "attempts_since_completion": 0,
+       "completions": 1,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 3,
+        "shuffle_seed": "17273915426913169738",
+        "question_count": 12,
+        "questions_hash": "16524983046788647013",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": 5,
+        "run_indicator": "run 1 of 3 · 1 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 5,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 1,
+        "questions_hash": "17086694953553481862",
+        "questions": [
+         3
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "level": 2,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": 12,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1364814141912166748",
+        "question_count": 2,
+        "questions_hash": "5230935902913419998",
+        "questions": [
+         0,
+         11
+        ],
+        "correct": 1,
+        "missed": 1,
+        "cursor": 1,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "level": 2,
+        "status": "cleared",
+        "origin": "drill_replacement",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000006",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "18417612120756107393",
+        "question_count": 1,
+        "questions_hash": "5558979605539197941",
+        "questions": [
+         0
+        ],
+        "correct": 1,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "level": 2,
+        "status": "cleared",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6907034817749496069",
+        "question_count": 3,
+        "questions_hash": "15221370820853487277",
+        "questions": [
+         0,
+         3,
+         11
+        ],
+        "correct": 3,
+        "missed": 0,
+        "cursor": 2,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "the last run at Level 2, and its drill deleted",
+   "covers": [
+    "PLAN.md § Segments",
+    "the last run",
+    "deleting a level"
+   ],
+   "setup": {
+    "question_count": 20,
+    "clear_threshold": 80,
+    "segment_size": 5,
+    "progression": "drill",
+    "source_quiz_id": "00000000-0000-4000-8000-000000000002",
+    "source_seed": "12725948651811269198"
+   },
+   "steps": [
+    {
+     "op": {
+      "type": "set_cascade_options",
+      "segment_size": 0
+     },
+     "result": {
+      "status": "applied"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 1,
+       "attempts_since_completion": 0,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 0,
+       "progression": "drill"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 20,
+        "questions_hash": "1732477279689769861",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 1,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 1
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 0,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 2
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 14,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 3
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 11,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 4
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 17,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 5
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 2,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 6
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 10,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 7
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 16,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 8
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 9,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 9
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 8,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 10
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 19,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 11
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 18,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 12
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 3,
+      "grade": "missed"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 13
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 15,
+      "grade": "missed"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 14
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 5,
+      "grade": "missed"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 15
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 13,
+      "grade": "missed"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 16
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 6,
+      "grade": "missed"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 17
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 4,
+      "grade": "missed"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 18
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 12,
+      "grade": "missed"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "position": 19
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "question_idx": 7,
+      "grade": "missed"
+     },
+     "result": {
+      "status": "applied"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 1,
+       "attempts_since_completion": 0,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 0,
+       "progression": "drill"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 20,
+        "questions_hash": "1732477279689769861",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19
+        ],
+        "correct": 12,
+        "missed": 8,
+        "cursor": 19,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "shuffle_seed": "6533802012377611498",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000003"
+     },
+     "result": {
+      "status": "applied",
+      "outcome": "descended",
+      "attempt": {
+       "quiz": "00000000-0000-4000-8000-000000000002",
+       "attempt": 1,
+       "correct": 12,
+       "missed": 8,
+       "outcome": "descended",
+       "shuffle_seed": "12725948651811269198"
+      },
+      "new_quiz_question_count": 8,
+      "new_quiz_questions_hash": "14852706691526966168"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 2,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 0,
+       "progression": "drill"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "14167132460251709695",
+        "question_count": 20,
+        "questions_hash": "1732477279689769861",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "active",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 8,
+        "questions_hash": "14852706691526966168",
+        "questions": [
+         3,
+         4,
+         5,
+         6,
+         7,
+         12,
+         13,
+         15
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "set_cascade_options",
+      "segment_size": 5
+     },
+     "result": {
+      "status": "applied"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 2,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "drill"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "14167132460251709695",
+        "question_count": 20,
+        "questions_hash": "1732477279689769861",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": 5,
+        "run_indicator": "run 1 of 4 · 1 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "active",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 8,
+        "questions_hash": "14852706691526966168",
+        "questions": [
+         3,
+         4,
+         5,
+         6,
+         7,
+         12,
+         13,
+         15
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": 5,
+        "run_indicator": "run 1 of 2 · 1 of 5"
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "question_idx": 12,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "position": 1
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "question_idx": 7,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "position": 2
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "question_idx": 3,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "position": 3
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "question_idx": 5,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "position": 4
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "question_idx": 6,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 2,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "drill"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "14167132460251709695",
+        "question_count": 20,
+        "questions_hash": "1732477279689769861",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": 5,
+        "run_indicator": "run 1 of 4 · 1 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "active",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 8,
+        "questions_hash": "14852706691526966168",
+        "questions": [
+         3,
+         4,
+         5,
+         6,
+         7,
+         12,
+         13,
+         15
+        ],
+        "correct": 5,
+        "missed": 0,
+        "cursor": 4,
+        "run_start": 0,
+        "next_boundary": 5,
+        "run_indicator": "run 1 of 2 · 5 of 5"
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish_segment",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "segment_end": 5,
+      "shuffle_seed": "11367048128334016189",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000004"
+     },
+     "result": {
+      "status": "applied",
+      "outcome": "continued"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 2,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "drill"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "14167132460251709695",
+        "question_count": 20,
+        "questions_hash": "1732477279689769861",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": 5,
+        "run_indicator": "run 1 of 4 · 1 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "active",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 8,
+        "questions_hash": "14852706691526966168",
+        "questions": [
+         3,
+         4,
+         5,
+         6,
+         7,
+         12,
+         13,
+         15
+        ],
+        "correct": 5,
+        "missed": 0,
+        "cursor": 5,
+        "run_start": 5,
+        "next_boundary": null,
+        "run_indicator": "run 2 of 2 · 1 of 3"
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "question_idx": 4,
+      "grade": "correct"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "position": 6
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "question_idx": 15,
+      "grade": "missed"
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "move_cursor",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "position": 7
+     },
+     "result": {
+      "status": "applied"
+     }
+    },
+    {
+     "op": {
+      "type": "grade",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "question_idx": 13,
+      "grade": "missed"
+     },
+     "result": {
+      "status": "applied"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 2,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "drill"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "14167132460251709695",
+        "question_count": 20,
+        "questions_hash": "1732477279689769861",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": 5,
+        "run_indicator": "run 1 of 4 · 1 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "active",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 8,
+        "questions_hash": "14852706691526966168",
+        "questions": [
+         3,
+         4,
+         5,
+         6,
+         7,
+         12,
+         13,
+         15
+        ],
+        "correct": 6,
+        "missed": 2,
+        "cursor": 7,
+        "run_start": 5,
+        "next_boundary": null,
+        "run_indicator": "run 2 of 2 · 3 of 3"
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish_segment",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "segment_end": 8,
+      "shuffle_seed": "1700816496466903859",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000005"
+     },
+     "result": {
+      "status": "applied",
+      "outcome": "drilled",
+      "new_quiz_question_count": 2,
+      "new_quiz_questions_hash": "7331193085930658711"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 3,
+       "peak_depth": 3,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "drill"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "14167132460251709695",
+        "question_count": 20,
+        "questions_hash": "1732477279689769861",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": 5,
+        "run_indicator": "run 1 of 4 · 1 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "active",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 8,
+        "questions_hash": "14852706691526966168",
+        "questions": [
+         3,
+         4,
+         5,
+         6,
+         7,
+         12,
+         13,
+         15
+        ],
+        "correct": 6,
+        "missed": 2,
+        "cursor": 7,
+        "run_start": 7,
+        "next_boundary": null,
+        "run_indicator": "run 2 of 2 · 1 of 1"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "level": 3,
+        "status": "active",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000003",
+        "origin_attempt": 1,
+        "origin_segment_end": 8,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1700816496466903859",
+        "question_count": 2,
+        "questions_hash": "7331193085930658711",
+        "questions": [
+         13,
+         15
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish_segment",
+      "quiz": "00000000-0000-4000-8000-000000000005",
+      "attempt": 1,
+      "attempt_seed": "1700816496466903859",
+      "segment_end": 2,
+      "shuffle_seed": "1364814141912166748",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000006"
+     },
+     "result": {
+      "status": "rejected",
+      "reason": "bad_segment"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 3,
+       "peak_depth": 3,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "drill"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "14167132460251709695",
+        "question_count": 20,
+        "questions_hash": "1732477279689769861",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": 5,
+        "run_indicator": "run 1 of 4 · 1 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "active",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 8,
+        "questions_hash": "14852706691526966168",
+        "questions": [
+         3,
+         4,
+         5,
+         6,
+         7,
+         12,
+         13,
+         15
+        ],
+        "correct": 6,
+        "missed": 2,
+        "cursor": 7,
+        "run_start": 7,
+        "next_boundary": null,
+        "run_indicator": "run 2 of 2 · 1 of 1"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "level": 3,
+        "status": "active",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000003",
+        "origin_attempt": 1,
+        "origin_segment_end": 8,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1700816496466903859",
+        "question_count": 2,
+        "questions_hash": "7331193085930658711",
+        "questions": [
+         13,
+         15
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "trash_quiz",
+      "quiz": "00000000-0000-4000-8000-000000000005"
+     },
+     "result": {
+      "status": "applied"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 3,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "drill"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "14167132460251709695",
+        "question_count": 20,
+        "questions_hash": "1732477279689769861",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": 5,
+        "run_indicator": "run 1 of 4 · 1 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "active",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 8,
+        "questions_hash": "14852706691526966168",
+        "questions": [
+         3,
+         4,
+         5,
+         6,
+         7,
+         12,
+         13,
+         15
+        ],
+        "correct": 6,
+        "missed": 2,
+        "cursor": 7,
+        "run_start": 7,
+        "next_boundary": null,
+        "run_indicator": "run 2 of 2 · 1 of 1"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "level": 3,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000003",
+        "origin_attempt": 1,
+        "origin_segment_end": 8,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1700816496466903859",
+        "question_count": 2,
+        "questions_hash": "7331193085930658711",
+        "questions": [
+         13,
+         15
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish_segment",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "segment_end": 8,
+      "shuffle_seed": "10589356453150914433",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000007"
+     },
+     "result": {
+      "status": "rejected",
+      "reason": "duplicate_segment"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 3,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "drill"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "14167132460251709695",
+        "question_count": 20,
+        "questions_hash": "1732477279689769861",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": 5,
+        "run_indicator": "run 1 of 4 · 1 of 5"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "active",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 8,
+        "questions_hash": "14852706691526966168",
+        "questions": [
+         3,
+         4,
+         5,
+         6,
+         7,
+         12,
+         13,
+         15
+        ],
+        "correct": 6,
+        "missed": 2,
+        "cursor": 7,
+        "run_start": 7,
+        "next_boundary": null,
+        "run_indicator": "run 2 of 2 · 1 of 1"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "level": 3,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000003",
+        "origin_attempt": 1,
+        "origin_segment_end": 8,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1700816496466903859",
+        "question_count": 2,
+        "questions_hash": "7331193085930658711",
+        "questions": [
+         13,
+         15
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "set_cascade_options",
+      "segment_size": 8
+     },
+     "result": {
+      "status": "applied"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 3,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 8,
+       "progression": "drill"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "14167132460251709695",
+        "question_count": 20,
+        "questions_hash": "1732477279689769861",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": 8,
+        "run_indicator": "run 1 of 3 · 1 of 8"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "active",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 8,
+        "questions_hash": "14852706691526966168",
+        "questions": [
+         3,
+         4,
+         5,
+         6,
+         7,
+         12,
+         13,
+         15
+        ],
+        "correct": 6,
+        "missed": 2,
+        "cursor": 7,
+        "run_start": 7,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "level": 3,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000003",
+        "origin_attempt": 1,
+        "origin_segment_end": 8,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1700816496466903859",
+        "question_count": 2,
+        "questions_hash": "7331193085930658711",
+        "questions": [
+         13,
+         15
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish_segment",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "segment_end": 8,
+      "shuffle_seed": "15447835092050391833",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000008"
+     },
+     "result": {
+      "status": "rejected",
+      "reason": "bad_segment"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 3,
+       "attempts_since_completion": 1,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 8,
+       "progression": "drill"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "14167132460251709695",
+        "question_count": 20,
+        "questions_hash": "1732477279689769861",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": 8,
+        "run_indicator": "run 1 of 3 · 1 of 8"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "active",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 8,
+        "questions_hash": "14852706691526966168",
+        "questions": [
+         3,
+         4,
+         5,
+         6,
+         7,
+         12,
+         13,
+         15
+        ],
+        "correct": 6,
+        "missed": 2,
+        "cursor": 7,
+        "run_start": 7,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "level": 3,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000003",
+        "origin_attempt": 1,
+        "origin_segment_end": 8,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1700816496466903859",
+        "question_count": 2,
+        "questions_hash": "7331193085930658711",
+        "questions": [
+         13,
+         15
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish",
+      "quiz": "00000000-0000-4000-8000-000000000003",
+      "attempt": 1,
+      "attempt_seed": "6533802012377611498",
+      "shuffle_seed": "18417612120756107393",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000009"
+     },
+     "result": {
+      "status": "applied",
+      "outcome": "replaced",
+      "attempt": {
+       "quiz": "00000000-0000-4000-8000-000000000003",
+       "attempt": 1,
+       "correct": 6,
+       "missed": 2,
+       "outcome": "replaced",
+       "shuffle_seed": "6533802012377611498"
+      },
+      "new_quiz_question_count": 2,
+      "new_quiz_questions_hash": "7331193085930658711"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 2,
+       "peak_depth": 3,
+       "attempts_since_completion": 2,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 8,
+       "progression": "drill"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 2,
+        "shuffle_seed": "14167132460251709695",
+        "question_count": 20,
+        "questions_hash": "1732477279689769861",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": 8,
+        "run_indicator": "run 1 of 3 · 1 of 8"
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "level": 2,
+        "status": "cleared",
+        "origin": "descent",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000002",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "6533802012377611498",
+        "question_count": 8,
+        "questions_hash": "14852706691526966168",
+        "questions": [
+         3,
+         4,
+         5,
+         6,
+         7,
+         12,
+         13,
+         15
+        ],
+        "correct": 6,
+        "missed": 2,
+        "cursor": 7,
+        "run_start": 7,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "level": 3,
+        "status": "cleared",
+        "origin": "segment",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000003",
+        "origin_attempt": 1,
+        "origin_segment_end": 8,
+        "segment_chain": true,
+        "attempt": 1,
+        "shuffle_seed": "1700816496466903859",
+        "question_count": 2,
+        "questions_hash": "7331193085930658711",
+        "questions": [
+         13,
+         15
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       },
+       {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "level": 2,
+        "status": "active",
+        "origin": "drill_replacement",
+        "origin_quiz_id": "00000000-0000-4000-8000-000000000003",
+        "origin_attempt": 1,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "18417612120756107393",
+        "question_count": 2,
+        "questions_hash": "7331193085930658711",
+        "questions": [
+         13,
+         15
+        ],
+        "correct": 0,
+        "missed": 0,
+        "cursor": 0,
+        "run_start": 0,
+        "next_boundary": null,
+        "run_indicator": null
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
    "name": "segment descent in a drill cascade",
    "covers": [
     "PLAN.md § Segments",
@@ -52065,6 +57991,78 @@
       "segment_end": 20,
       "shuffle_seed": "10589356453150914433",
       "new_quiz_id": "00000000-0000-4000-8000-000000000007"
+     },
+     "result": {
+      "status": "rejected",
+      "reason": "ungraded"
+     },
+     "state": {
+      "cascade": {
+       "clear_threshold": 80,
+       "depth": 1,
+       "peak_depth": 1,
+       "attempts_since_completion": 0,
+       "completions": 0,
+       "trashed": false,
+       "purged": false,
+       "segment_size": 5,
+       "progression": "ladder"
+      },
+      "quizzes": [
+       {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "level": 1,
+        "status": "active",
+        "origin": "source",
+        "origin_quiz_id": null,
+        "origin_attempt": null,
+        "origin_segment_end": null,
+        "segment_chain": false,
+        "attempt": 1,
+        "shuffle_seed": "12725948651811269198",
+        "question_count": 20,
+        "questions_hash": "1732477279689769861",
+        "questions": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19
+        ],
+        "correct": 5,
+        "missed": 0,
+        "cursor": 5,
+        "run_start": 5,
+        "next_boundary": 10,
+        "run_indicator": "run 2 of 4 · 1 of 5"
+       }
+      ]
+     }
+    },
+    {
+     "op": {
+      "type": "finish_segment",
+      "quiz": "00000000-0000-4000-8000-000000000002",
+      "attempt": 1,
+      "attempt_seed": "12725948651811269198",
+      "segment_end": 25,
+      "shuffle_seed": "15447835092050391833",
+      "new_quiz_id": "00000000-0000-4000-8000-000000000008"
      },
      "result": {
       "status": "rejected",

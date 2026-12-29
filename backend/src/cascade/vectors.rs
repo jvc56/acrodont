@@ -326,7 +326,15 @@ mod props {
                     let run_done = (q.state.run_start..end).all(|p| q.grades.contains_key(&pos[p as usize]));
                     next_id += 1;
                     if run_done && q.state.cursor + 1 == end {
-                        if end < q.state.question_count {
+                        // The last run's misses are drilled too, once, before the finish.
+                        let missed = (q.state.run_start..end).any(|p| q.grades[&pos[p as usize]] == Grade::Missed);
+                        let drilled = c.quizzes.values().any(|o| {
+                            o.origin_quiz_id == Some(q.id)
+                                && o.origin_attempt == Some(q.state.attempt)
+                                && o.origin_segment_end == Some(end)
+                        });
+                        let segmented = rules::effective_segment_size(&c.state, &q.state) > 0;
+                        if end < q.state.question_count || (segmented && missed && !drilled) {
                             Op::FinishSegment { quiz: q.id, attempt: q.state.attempt, attempt_seed: q.state.seed, segment_end: end, shuffle_seed: seed, new_quiz_id: Uuid::from_u128(next_id) }
                         } else {
                             Op::Finish { quiz: q.id, attempt: q.state.attempt, attempt_seed: q.state.seed, shuffle_seed: seed, new_quiz_id: Uuid::from_u128(next_id) }

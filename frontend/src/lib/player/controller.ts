@@ -5,7 +5,8 @@
 // cursor writes go to a queue that saves them in order behind the screen
 // (§ Taking a quiz → Instant at any size). Show / Next saves the grade and moves the cursor,
 // or, at the last card of a run or of the attempt, emits only
-// `finish_segment` or `finish`; Previous moves back, never below
+// `finish_segment` or `finish` (the last run's misses are drilled before the
+// attempt's finish, which follows the drill by itself); Previous moves back, never below
 // `run_start`. A card whose key never arrived reads "this question needs a
 // connection" and is moved past with nothing emitted; a card whose answer is
 // gone still grades, and a typed card falls back to flashcard mode.
@@ -709,7 +710,7 @@ export class Player {
 		this.emit();
 	}
 
-	private async saveAndAdvance(card: Card, q: QuizRow) {
+	private async saveAndAdvance(card: Card, q: QuizRow): Promise<void> {
 		this.retry = null;
 		let quiz = q;
 		if (card.saved !== card.grade) {
@@ -747,39 +748,14 @@ export class Player {
 		for (let p = start; p < end; p++) {
 			if (!this.rows.get(this.order[p])?.grade) return this.needsConnection(q);
 		}
-		const current = (await view.quiz(this.tx(), q.id))!;
-		const facts = {
-			level: q.level,
-			correct: current.correct_count,
-			count: q.question_count,
-			misses: current.missed_count,
-			threshold: this.v.cascade!.clear_threshold,
-			progression: q.segment_chain ? 'drill' : this.v.cascade!.progression,
-			segmentChain: q.segment_chain
-		};
-		if (end === q.question_count) {
-			const r = await this.write({
-				type: 'finish',
-				quiz_id: q.id,
-				attempt: q.attempt,
-				attempt_seed: q.shuffle_seed,
-				shuffle_seed: this.seed(),
-				new_quiz_id: this.uuid()
-			});
-			if (!r) return this.holdFinish(card, q);
-			await this.reload();
-			let back: { level: number; run: number; runs: number } | undefined;
-			if (q.segment_chain && this.v.quiz) {
-				const ri = runIndicator(this.opts_(), quizState(this.v.quiz));
-				if (ri) back = { level: this.v.quiz.level, run: ri.run, runs: ri.total };
-			}
-			this.v.banner = finishBanner({ ...facts, outcome: r.outcome!, completion: r.completion, back });
-			if (r.completion) this.v.completion = r.completion;
-			return this.emit();
-		}
-		const ri = runIndicator(this.opts_(), quizState(q))!;
+		const ri = runIndicator(this.opts_(), quizState(q));
 		let runMisses = 0;
 		for (let p = q.run_start; p < end; p++) if (this.rows.get(this.order[p])?.grade === 'missed') runMisses++;
+		// The last run's misses are drilled like any other run's, once, and the
+		// finish waits for the drill. With no run behind it the run is the whole
+		// attempt, whose misses the finish itself takes down.
+		const drills = end < q.question_count || (q.run_start > 0 && runMisses > 0 && !lastRunDrilled(q, this.v.quizzes));
+		if (!ri || !drills) return this.finishAttempt(q);
 		const r = await this.write({
 			type: 'finish_segment',
 			quiz_id: q.id,
@@ -789,18 +765,70 @@ export class Player {
 			shuffle_seed: this.seed(),
 			new_quiz_id: this.uuid()
 		});
-		if (!r) return this.holdFinish(card, q);
+		if (!r) return this.holdFinish(() => this.saveAndAdvance({ ...card, saved: card.grade }, q));
 		await this.reload();
 		this.v.banner = runBanner({ outcome: r.outcome!, run: ri.run, runs: ri.total, misses: runMisses, level: q.level });
 		this.emit();
 	}
 
 	/**
-	 * A finish the device had no room for: the card's grade is saved, so Try
-	 * again (retryStorage) makes the finish alone.
+	 * The deepest quiz, when the drill of its last run has just ended: nothing of
+	 * its attempt is left to study, only its finish. Null for any other, and for
+	 * one whose questions are not all on this device: that one is downloaded and
+	 * waits at its last card, where Next finishes it.
 	 */
-	private holdFinish(card: Card, q: QuizRow) {
-		if (this.v.storage) this.retry = () => this.saveAndAdvance({ ...card, saved: card.grade }, q);
+	private async leftToFinish(): Promise<QuizRow | null> {
+		const tx = this.tx();
+		const cascade = await view.cascade(tx, this.cascadeId);
+		const quizzes = await view.quizzesOf(tx, this.cascadeId);
+		const q = quizzes.find((o) => o.status === 'active' && o.level === cascade?.depth);
+		if (!q || q.pending || q.correct_count + q.missed_count !== q.question_count || !lastRunDrilled(q, quizzes)) return null;
+		return (await view.questionsOf(tx, q.id)).length === q.question_count ? q : null;
+	}
+
+	/**
+	 * Finishes the attempt, every question of it graded and saved. `after` is
+	 * the banner of the drill that led here, when the last run's did.
+	 */
+	private async finishAttempt(q: QuizRow, after = ''): Promise<void> {
+		this.retry = null;
+		const current = (await view.quiz(this.tx(), q.id))!;
+		const facts = {
+			level: q.level,
+			correct: current.correct_count,
+			count: q.question_count,
+			misses: current.missed_count,
+			threshold: this.v.cascade!.clear_threshold,
+			progression: q.segment_chain ? ('drill' as const) : this.v.cascade!.progression,
+			segmentChain: q.segment_chain
+		};
+		const r = await this.write({
+			type: 'finish',
+			quiz_id: q.id,
+			attempt: q.attempt,
+			attempt_seed: q.shuffle_seed,
+			shuffle_seed: this.seed(),
+			new_quiz_id: this.uuid()
+		});
+		if (!r) return this.holdFinish(() => this.finishAttempt(q, after));
+		// Before the screen is drawn again, so the last card of the level above never flashes by.
+		const left = q.segment_chain ? await this.leftToFinish() : null;
+		if (left) return this.finishAttempt(left, 'Drill done. ');
+		await this.reload();
+		const up = this.v.quiz;
+		let back: { level: number; run: number; runs: number } | undefined;
+		if (q.segment_chain && up) {
+			const ri = runIndicator(this.opts_(), quizState(up));
+			if (ri) back = { level: up.level, run: ri.run, runs: ri.total };
+		}
+		this.v.banner = after + finishBanner({ ...facts, outcome: r.outcome!, completion: r.completion, back });
+		if (r.completion) this.v.completion = r.completion;
+		this.emit();
+	}
+
+	/** A finish the device had no room for: the grades are saved, so Try again (retryStorage) makes the finish alone. */
+	private holdFinish(again: () => Promise<void>) {
+		if (this.v.storage) this.retry = again;
 	}
 
 	toggle(): Promise<void> {
@@ -930,4 +958,11 @@ export class Player {
 /** The same quiz, attempt and shuffle: question positions are unchanged. */
 function sameAttempt(a: QuizRow, b: QuizRow): boolean {
 	return a.id === b.id && a.attempt === b.attempt && a.shuffle_seed === b.shuffle_seed;
+}
+
+/** Whether the attempt's last run has had its drill, whatever became of it: only the finish is left. */
+function lastRunDrilled(q: QuizRow, quizzes: QuizRow[]): boolean {
+	return quizzes.some(
+		(o) => o.origin === 'segment' && o.origin_quiz_id === q.id && o.origin_attempt === q.attempt && o.origin_segment_end === q.question_count
+	);
 }
